@@ -2,8 +2,6 @@ using System.Collections.Frozen;
 
 using Collabhost.Api.Supervisor;
 
-using Microsoft.Extensions.Logging;
-
 using Shouldly;
 
 using Xunit;
@@ -34,7 +32,7 @@ public class ProcessSupervisorEnvironmentMergeTests
             })
         };
 
-        var captureLogger = new CaptureLogger();
+        var warnings = new List<string>();
 
         var result = ProcessSupervisor.MergeEnvironmentVariables
         (
@@ -42,13 +40,13 @@ public class ProcessSupervisorEnvironmentMergeTests
             overrideKeys,
             providers,
             "proxy",
-            captureLogger
+            warnings
         );
 
         result["CLOUDFLARE_API_TOKEN"].ShouldBe("host-env-value");
-        captureLogger.WarningCount.ShouldBe(1);
-        captureLogger.LastWarning.ShouldContain("CLOUDFLARE_API_TOKEN");
-        captureLogger.LastWarning.ShouldContain("StubProvider"); // GetType().Name on the test stub
+        warnings.Count.ShouldBe(1);
+        warnings[0].ShouldContain("CLOUDFLARE_API_TOKEN");
+        warnings[0].ShouldContain("StubProvider"); // GetType().Name on the test stub
     }
 
     [Fact]
@@ -69,7 +67,7 @@ public class ProcessSupervisorEnvironmentMergeTests
             })
         };
 
-        var captureLogger = new CaptureLogger();
+        var warnings = new List<string>();
 
         var result = ProcessSupervisor.MergeEnvironmentVariables
         (
@@ -77,11 +75,11 @@ public class ProcessSupervisorEnvironmentMergeTests
             overrideKeys,
             providers,
             "proxy",
-            captureLogger
+            warnings
         );
 
         result["CLOUDFLARE_API_TOKEN"].ShouldBe("shared-value");
-        captureLogger.WarningCount.ShouldBe(0);
+        warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -101,7 +99,7 @@ public class ProcessSupervisorEnvironmentMergeTests
             })
         };
 
-        var captureLogger = new CaptureLogger();
+        var warnings = new List<string>();
 
         var result = ProcessSupervisor.MergeEnvironmentVariables
         (
@@ -109,11 +107,11 @@ public class ProcessSupervisorEnvironmentMergeTests
             overrideKeys,
             providers,
             "proxy",
-            captureLogger
+            warnings
         );
 
         result["CLOUDFLARE_API_TOKEN"].ShouldBe("host-env-value");
-        captureLogger.WarningCount.ShouldBe(0);
+        warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -136,7 +134,7 @@ public class ProcessSupervisorEnvironmentMergeTests
             })
         };
 
-        var captureLogger = new CaptureLogger();
+        var warnings = new List<string>();
 
         var result = ProcessSupervisor.MergeEnvironmentVariables
         (
@@ -144,12 +142,12 @@ public class ProcessSupervisorEnvironmentMergeTests
             overrideKeys,
             providers,
             "proxy",
-            captureLogger
+            warnings
         );
 
         result["FOO"].ShouldBe("operator-set-foo");
         result["CLOUDFLARE_API_TOKEN"].ShouldBe("host-env-value");
-        captureLogger.WarningCount.ShouldBe(0);
+        warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -174,7 +172,7 @@ public class ProcessSupervisorEnvironmentMergeTests
             })
         };
 
-        var captureLogger = new CaptureLogger();
+        var warnings = new List<string>();
 
         var result = ProcessSupervisor.MergeEnvironmentVariables
         (
@@ -182,11 +180,11 @@ public class ProcessSupervisorEnvironmentMergeTests
             overrideKeys,
             providers,
             "proxy",
-            captureLogger
+            warnings
         );
 
         result["TYPE_DEFAULT_KEY"].ShouldBe("provider-different-value");
-        captureLogger.WarningCount.ShouldBe(0);
+        warnings.ShouldBeEmpty();
     }
 
     // Builds an operator-override key set without tripping CA1861 (which flags
@@ -207,33 +205,5 @@ public class ProcessSupervisorEnvironmentMergeTests
 // shadow-warning assertions match against.
 file sealed class StubProvider(IReadOnlyDictionary<string, string> contributions) : IProcessEnvironmentProvider
 {
-    public IReadOnlyDictionary<string, string> ContributeEnvironment(string appSlug) => contributions;
-}
-
-// Minimal capture logger -- mirrors the shape used in ProxyEnvironmentProviderTests.
-// Records warning count and the last formatted warning message for assertion.
-file sealed class CaptureLogger : ILogger
-{
-    public int WarningCount { get; private set; }
-    public string LastWarning { get; private set; } = "";
-
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    public void Log<TState>
-    (
-        LogLevel logLevel,
-        EventId eventId,
-        TState state,
-        Exception? exception,
-        Func<TState, Exception?, string> formatter
-    )
-    {
-        if (logLevel == LogLevel.Warning)
-        {
-            WarningCount++;
-            LastWarning = formatter(state, exception);
-        }
-    }
+    public ProcessEnvironmentContribution ContributeEnvironment(string appSlug) => new(contributions, []);
 }

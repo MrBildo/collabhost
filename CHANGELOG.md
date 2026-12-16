@@ -2,6 +2,33 @@
 
 All notable changes to Collabhost are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+A security fix. **It is a breaking change for some existing static sites**: read the upgrade note before you update.
+
+### Security
+
+- **A static site can no longer serve Collabhost's own files.** v1.10.1 warned that a static site whose folder contains Collabhost's files serves them, the proxy's private keys and the database of user keys included. Collabhost now refuses a site folder that is, contains or sits inside one of its own folders: the data, settings and install folders, the crash-log and app-types folders, the proxy's storage and configuration folders, and `~/.config/collabhost` on Linux and macOS. Links are followed before comparing. The same check refuses two more kinds of folder:
+  - a folder written as a relative path (`public`, `.`), which the proxy would read relative to its own working folder, so `.` could be Collabhost's install folder;
+  - a folder with `{` or `}` in it, which the proxy reads as placeholders, so a visitor could choose which folder it serves.
+
+  The check applies to every app type whose route serves files, custom types included. It runs when you register a site (dashboard, REST and MCP), when Collabhost starts, each time it sends the proxy its routes, and when you start a site, on every install type.
+- **The proxy app no longer accepts `--resume` or `--envfile` in its arguments.** `--resume` made the proxy load its last saved configuration instead of the one Collabhost gives it, and `--envfile` loaded environment variables that can move the proxy's key storage to a folder Collabhost doesn't know about. If you added either to the proxy app's process arguments, Collabhost removes it when it starts the proxy and logs a warning naming it. Collabhost's own setup never adds them.
+
+### Upgrade notes
+
+- **Breaking change: some existing static sites stop being served.** After the update, a static site is not served if its folder is one of these:
+  1. a folder that is, contains or sits inside Collabhost's data, settings or install folder, the proxy's storage, or `~/.config/collabhost`. These sites were serving secrets.
+  2. a folder inside Collabhost's install folder, such as `<install folder>\sites\docs`, even when it exposes nothing.
+  3. a folder written as a relative path, such as `public` or `.`.
+  4. a folder with `{` or `}` in its path, including a real folder named that way.
+
+  **What you'll see:** the site's address answers 503 (Service Unavailable), the dashboard shows the site stopped, Collabhost's log says `Static site '<slug>' is not being served` with the reason when it starts, and starting the site is refused with the same reason. Nothing is written to the database, so going back to v1.10.1 serves these sites again, with the same exposure for the first group.
+
+  **What to do:** copy the site's files to a folder of their own, with a full path, no braces, and outside Collabhost's folders (INSTALL.md §5.6 lists them for each install). Then delete the app, register it again with the new folder, and start it. A site's folder can't be changed in its settings, so deleting the app loses the settings you changed on it (SPA fallback, response headers, runtime-config values and security headers): write them down first. There is no setting that turns the check off.
+
+  If a site in the first group could be opened by anyone you don't trust, follow v1.10.1's upgrade note to replace the secrets those folders held.
+- **Old copies of the proxy's storage or the data folder aren't protected.** Collabhost protects the folders it uses now. If you moved or copied either one (a host migration, or a change of `Proxy:StoragePath`), delete the old copy, or treat its keys as exposed if a static site ever served it.
 ## v1.10.1 — 2026-12-16
 
 A security release. It updates the bundled proxy (Caddy 2.11.9, built with Go 1.26.12 and a newer Go networking library), the bundled .NET runtime (10.0.16) and the dashboard's router. One of the proxy fixes closes a hole that anyone who can reach the proxy's port can use, so update every install. One exposure is **not** closed by this release: a static site whose folder contains Collabhost's own files serves them, keys included. Read the upgrade note.

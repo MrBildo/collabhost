@@ -8,6 +8,7 @@ using Collabhost.Api.Platform;
 using Collabhost.Api.Portal;
 using Collabhost.Api.Proxy;
 using Collabhost.Api.Registry;
+using Collabhost.Api.StaticSite;
 
 using Shouldly;
 
@@ -345,7 +346,7 @@ public sealed class RuntimeConfigOverlaySurvivesWipeSeamTests : IAsyncLifetime
             ServeMode.FileServer,
             Port: null,
             SpaFallback: true,
-            ArtifactDirectory: _artifactDir,
+            ArtifactDirectory: new ServeRoot(_artifactDir),
             Enabled: true,
             RuntimeConfigFilePath: _configPath,
             RuntimeConfigWritableRoot: _writableRoot

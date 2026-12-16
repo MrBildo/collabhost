@@ -204,6 +204,7 @@ public sealed class StartStopOperationTests : IDisposable
             proxy,
             probeService,
             writer,
+            TestServeRootGuard.Create(_appStore, capabilityStore, typeStore, supervisor),
             _currentUser,
             _activityEventStore
         );
@@ -326,6 +327,7 @@ public sealed class StartStopOperationTests : IDisposable
                 NullLogger<RuntimeConfigFileWriter>.Instance
             ),
             new AppDataPathResolver(Path.GetTempPath()),
+            TestServeRootGuard.Create(_appStore, capabilityStore, typeStore, supervisor),
             TimeProvider.System,
             NullLogger<ProxyManager>.Instance
         );

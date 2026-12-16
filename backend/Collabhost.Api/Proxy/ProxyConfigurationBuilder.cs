@@ -4,6 +4,7 @@ using Collabhost.Api.Capabilities.Configurations;
 using Collabhost.Api.Platform;
 using Collabhost.Api.Portal;
 using Collabhost.Api.Registry;
+using Collabhost.Api.StaticSite;
 
 namespace Collabhost.Api.Proxy;
 
@@ -109,6 +110,10 @@ public static class ProxyConfigurationBuilder
             var caddyRoute = route switch
             {
                 { Enabled: false } => BuildDisabledRoute(route),
+
+                // A file server with no root passed by the folder guard serves nothing: the proxy
+                // would read an empty root as its own working folder.
+                { ServeMode: ServeMode.FileServer, ArtifactDirectory: null } => BuildDisabledRoute(route),
                 { ServeMode: ServeMode.ReverseProxy } => BuildReverseProxyRoute(route),
                 { ServeMode: ServeMode.FileServer } => BuildFileServerRoute(route),
                 _ => null
@@ -396,7 +401,7 @@ public static class ProxyConfigurationBuilder
                 new JsonObject
                 {
                     ["handler"] = "vars",
-                    ["root"] = route.ArtifactDirectory ?? ""
+                    ["root"] = route.ArtifactDirectory!.Path
                 }
             }
         };
@@ -894,7 +899,9 @@ public record RouteEntry
     ServeMode ServeMode,
     int? Port,
     bool SpaFallback,
-    string? ArtifactDirectory,
+    // The folder a file-server route serves. Only the static-site folder guard makes a ServeRoot,
+    // so a root reaches the proxy only after passing it.
+    ServeRoot? ArtifactDirectory,
     bool Enabled,
     // Flattened per-path response-header rules ("<path>::<HeaderName>" ->
     // value). Null or empty = no header handlers emitted (the file-server

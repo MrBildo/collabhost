@@ -58,6 +58,29 @@ public partial class ProxyArgumentProvider
                 "").Trim()
             : resolvedArguments;
 
+        // Strip the flags that make Caddy load a config or an environment Collabhost didn't
+        // give it. --resume (-r) loads the last autosaved config in place of the bootstrap
+        // one, so the proxy would serve routes before Collabhost's first sync checks them.
+        // --envfile loads environment variables and then recomputes Caddy's storage and
+        // autosave folders from them, so the proxy could keep its keys in a folder the
+        // static-site folder guard never computes. Unlike --config and --admin these come
+        // from the operator, so each strip is a warning: ignoring a setting silently would
+        // leave the operator guessing.
+        if (cleaned is not null)
+        {
+            cleaned = CaddyRunArguments.StripConfigOverrides(cleaned, out var stripped);
+
+            foreach (var flag in stripped)
+            {
+                _logger.LogWarning
+                (
+                    "Removed '{Flag}' from the proxy's arguments: Collabhost gives the proxy its configuration and environment, "
+                    + "and this flag would replace them. Remove it from the proxy app's process arguments to stop this warning.",
+                    flag
+                );
+            }
+        }
+
         var bootstrapPath = WriteBootstrapConfig();
 
         var configArgument = $"""--config "{bootstrapPath}" """;

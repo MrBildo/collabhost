@@ -471,6 +471,7 @@ public sealed class UpdateSettingsOperationTests : IDisposable
                 NullLogger<RuntimeConfigFileWriter>.Instance
             ),
             new AppDataPathResolver(Path.GetTempPath()),
+            TestServeRootGuard.Create(_appStore, capabilityStore, typeStore, supervisor),
             TimeProvider.System,
             NullLogger<ProxyManager>.Instance
         );

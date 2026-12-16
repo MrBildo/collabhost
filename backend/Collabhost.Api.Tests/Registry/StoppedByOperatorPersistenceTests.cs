@@ -331,6 +331,7 @@ public class StoppedByOperatorPersistenceTests : IAsyncLifetime
             activityEventStore,
             new Collabhost.Api.StaticSite.RuntimeConfigFileWriter(capabilityStore, new Collabhost.Api.Registry.AppDataPathResolver(Path.GetTempPath()), NullLogger<Collabhost.Api.StaticSite.RuntimeConfigFileWriter>.Instance),
             new Collabhost.Api.Registry.AppDataPathResolver(Path.GetTempPath()),
+            TestServeRootGuard.Create(appStore, capabilityStore, typeStore, supervisor),
             TimeProvider.System,
             NullLogger<ProxyManager>.Instance
         );

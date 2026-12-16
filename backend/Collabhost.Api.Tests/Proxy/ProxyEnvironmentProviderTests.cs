@@ -1,8 +1,5 @@
 using Collabhost.Api.Proxy;
 
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-
 using Shouldly;
 
 using Xunit;
@@ -24,7 +21,7 @@ public class ProxyEnvironmentProviderTests
         {
             var provider = CreateProvider(settings);
 
-            var result = provider.ContributeEnvironment("my-web-app");
+            var result = provider.ContributeEnvironment("my-web-app").Variables;
 
             result.ShouldBeEmpty();
         }
@@ -42,7 +39,7 @@ public class ProxyEnvironmentProviderTests
 
         var provider = CreateProvider(settings);
 
-        var result = provider.ContributeEnvironment("proxy");
+        var result = provider.ContributeEnvironment("proxy").Variables;
 
         result.ShouldBeEmpty();
     }
@@ -61,7 +58,7 @@ public class ProxyEnvironmentProviderTests
         {
             var provider = CreateProvider(settings);
 
-            var result = provider.ContributeEnvironment("proxy");
+            var result = provider.ContributeEnvironment("proxy").Variables;
 
             result.Count.ShouldBe(1);
             result[EnvVarName].ShouldBe(TokenValue);
@@ -73,7 +70,7 @@ public class ProxyEnvironmentProviderTests
     }
 
     [Fact]
-    public void ContributeEnvironment_ProxySlug_TokenAbsent_ReturnsEmptyAndLogsWarning()
+    public void ContributeEnvironment_ProxySlug_TokenAbsent_ReturnsEmptyWithWarning()
     {
         const string EnvVarName = "CFTEST_TOKEN_ABSENT";
 
@@ -82,28 +79,26 @@ public class ProxyEnvironmentProviderTests
 
         var settings = CreateSettings(dnsProvider: "cloudflare", tokenEnvVar: EnvVarName);
 
-        var captureLogger = new CaptureLogger<ProxyEnvironmentProvider>();
-        var provider = new ProxyEnvironmentProvider(settings, captureLogger);
+        var provider = CreateProvider(settings);
 
         var result = provider.ContributeEnvironment("proxy");
 
-        result.ShouldBeEmpty();
-        captureLogger.WarningCount.ShouldBe(1);
-        captureLogger.LastWarning.ShouldContain(EnvVarName);
+        result.Variables.ShouldBeEmpty();
+        result.Warnings.Count.ShouldBe(1);
+        result.Warnings[0].ShouldContain(EnvVarName);
     }
 
     [Fact]
-    public void ContributeEnvironment_ProxySlug_TokenEnvVarNameEmpty_ReturnsEmptyAndLogsWarning()
+    public void ContributeEnvironment_ProxySlug_TokenEnvVarNameEmpty_ReturnsEmptyWithWarning()
     {
         var settings = CreateSettings(dnsProvider: "cloudflare", tokenEnvVar: "");
 
-        var captureLogger = new CaptureLogger<ProxyEnvironmentProvider>();
-        var provider = new ProxyEnvironmentProvider(settings, captureLogger);
+        var provider = CreateProvider(settings);
 
         var result = provider.ContributeEnvironment("proxy");
 
-        result.ShouldBeEmpty();
-        captureLogger.WarningCount.ShouldBe(1);
+        result.Variables.ShouldBeEmpty();
+        result.Warnings.Count.ShouldBe(1);
     }
 
     private static ProxySettings CreateSettings(string? dnsProvider, string? tokenEnvVar) =>
@@ -119,32 +114,5 @@ public class ProxyEnvironmentProviderTests
         };
 
     private static ProxyEnvironmentProvider CreateProvider(ProxySettings settings) =>
-        new(settings, NullLogger<ProxyEnvironmentProvider>.Instance);
-}
-
-// Minimal capture logger -- avoids pulling in NSubstitute for two warning-shape assertions.
-file sealed class CaptureLogger<T> : ILogger<T>
-{
-    public int WarningCount { get; private set; }
-    public string LastWarning { get; private set; } = "";
-
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    public void Log<TState>
-    (
-        LogLevel logLevel,
-        EventId eventId,
-        TState state,
-        Exception? exception,
-        Func<TState, Exception?, string> formatter
-    )
-    {
-        if (logLevel == LogLevel.Warning)
-        {
-            WarningCount++;
-            LastWarning = formatter(state, exception);
-        }
-    }
+        new(settings);
 }

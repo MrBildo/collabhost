@@ -509,6 +509,7 @@ public sealed class CreateAppOperationTests : IDisposable
             proxySettings,
             new PortalSettings { Subdomain = "collabhost" },
             new ExternalTargetSettings { AllowPublicHosts = false },
+            TestServeRootGuard.Create(_appStore, capabilityStore, typeStore, supervisor),
             _currentUser,
             _activityEventStore
         );
@@ -667,6 +668,7 @@ public sealed class CreateAppOperationTests : IDisposable
                 NullLogger<RuntimeConfigFileWriter>.Instance
             ),
             new AppDataPathResolver(Path.GetTempPath()),
+            TestServeRootGuard.Create(_appStore, capabilityStore, typeStore, supervisor),
             TimeProvider.System,
             NullLogger<ProxyManager>.Instance
         );

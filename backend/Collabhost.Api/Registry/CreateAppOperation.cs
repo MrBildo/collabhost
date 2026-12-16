@@ -8,6 +8,7 @@ using Collabhost.Api.Operations;
 using Collabhost.Api.Portal;
 using Collabhost.Api.Proxy;
 using Collabhost.Api.Shared;
+using Collabhost.Api.StaticSite;
 
 namespace Collabhost.Api.Registry;
 
@@ -51,6 +52,7 @@ public sealed class CreateAppOperation
     ProxySettings proxySettings,
     PortalSettings portalSettings,
     ExternalTargetSettings externalTargetSettings,
+    ServeRootGuard serveRootGuard,
     ICurrentUser currentUser,
     ActivityEventStore activityEventStore
 ) : Operation<CreateAppCommand, CreateAppOutcome>(currentUser, activityEventStore)
@@ -90,6 +92,9 @@ public sealed class CreateAppOperation
     // so the host-pattern check honors the operator's opt-in to public upstream hosts.
     private readonly ExternalTargetSettings _externalTargetSettings = externalTargetSettings
         ?? throw new ArgumentNullException(nameof(externalTargetSettings));
+
+    private readonly ServeRootGuard _serveRootGuard = serveRootGuard
+        ?? throw new ArgumentNullException(nameof(serveRootGuard));
 
     protected override async Task<OperationResult<CreateAppOutcome>> ExecuteCoreAsync
     (
@@ -203,6 +208,24 @@ public sealed class CreateAppOperation
                 (
                     $"routing.domainPattern: '{hostname}' is already {claimant}."
                 );
+            }
+        }
+
+        // A file-server app (a static site, or any type whose routing serves files) may not serve a
+        // folder the static-site folder guard refuses: one inside Collabhost's own, a relative
+        // one, or one with braces. Checked against the RESOLVED location (the type's default
+        // merged with this registration's override), so a type that ships a default folder is
+        // checked too. Registration is the early, loud signal; route generation enforces the same
+        // rule on every sync. No location yet means nothing is served, so nothing to check.
+        var servedLocation = ResolveServedLocation(appType.Slug, validatedOverrides);
+
+        if (servedLocation is not null)
+        {
+            var verdict = await _serveRootGuard.CheckAsync(servedLocation, ct);
+
+            if (!verdict.IsAccepted)
+            {
+                return OperationResult<CreateAppOutcome>.Validation(verdict.Message!);
             }
         }
 
@@ -344,6 +367,61 @@ public sealed class CreateAppOperation
         var routing = CapabilityResolver.Resolve<RoutingConfiguration>(routingBindingJson, overrideJson);
 
         return CapabilityResolver.ResolveDomain(routing.DomainPattern, slug, _proxySettings.BaseDomain);
+    }
+
+    // The folder a new file-server app would serve: the type's routing and artifact defaults merged
+    // with this registration's overrides, resolved the way the proxy resolves them. Null for an app
+    // that serves no folder (no routing, a reverse proxy, or no location).
+    private string? ResolveServedLocation
+    (
+        string appTypeSlug,
+        IReadOnlyList<(string SectionKey, JsonObject Overrides)> validatedOverrides
+    )
+    {
+        var bindings = _typeStore.GetBindings(appTypeSlug);
+
+        if (bindings is null
+            || !bindings.TryGetValue("routing", out var routingBindingJson)
+            || !bindings.TryGetValue("artifact", out var artifactBindingJson))
+        {
+            return null;
+        }
+
+        var routing = CapabilityResolver.Resolve<RoutingConfiguration>
+        (
+            routingBindingJson,
+            FindOverrideJson("routing", validatedOverrides)
+        );
+
+        if (routing.ServeMode != ServeMode.FileServer)
+        {
+            return null;
+        }
+
+        var artifact = CapabilityResolver.Resolve<ArtifactConfiguration>
+        (
+            artifactBindingJson,
+            FindOverrideJson("artifact", validatedOverrides)
+        );
+
+        return string.IsNullOrWhiteSpace(artifact.Location) ? null : artifact.Location;
+    }
+
+    private static string? FindOverrideJson
+    (
+        string sectionKey,
+        IReadOnlyList<(string SectionKey, JsonObject Overrides)> validatedOverrides
+    )
+    {
+        foreach (var (key, overrideObject) in validatedOverrides)
+        {
+            if (string.Equals(key, sectionKey, StringComparison.Ordinal))
+            {
+                return overrideObject.ToJsonString();
+            }
+        }
+
+        return null;
     }
 
     // Who already answers on this hostname, phrased for the conflict message, or null when nobody
