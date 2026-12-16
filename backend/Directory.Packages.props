@@ -3,8 +3,10 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- Transitive pinning lets a PackageVersion entry override a vulnerable
          transitive dependency without manufacturing a direct PackageReference in
-         a project that does not consume the package in code. Required for the
-         MessagePack security pin below. -->
+         a project that does not consume the package in code. It also holds
+         every transitive use of a package listed here to the listed version.
+         No entry is here only as a transitive security pin today; when one is
+         needed, add it with its advisory and the condition for removing it. -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
@@ -42,13 +44,14 @@
   <!-- ServiceDefaults shipped dependencies. These version independently of the
        Aspire train and are operator-facing in the published binary.
        Resilience + ServiceDiscovery move together on the 10.x line.
-       OpenTelemetry packages publish on independent per-package cadences: the
-       core/exporter/hosting line tops out at 1.15.3 while the instrumentation
-       packages top out lower (AspNetCore 1.15.2; Http and Runtime 1.15.1).
-       Each entry below is the latest stable for that specific package — the
-       version differences are correct, not drift. Do not collapse them to a
-       single literal version: 1.15.3 does not exist for the instrumentation
-       packages and would fail restore. -->
+       OpenTelemetry packages publish on independent per-package cadences: when
+       these were last moved, the core/exporter/hosting line topped out at
+       1.15.3 while the instrumentation packages topped out lower (AspNetCore
+       1.15.2; Http and Runtime 1.15.1). Each entry below was the latest stable
+       for that specific package then; newer releases exist now and have not
+       been taken here. The version differences are not drift. Do not collapse
+       them to a single literal version: 1.15.3 does not exist for the
+       instrumentation packages and would fail restore. -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.6.0" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="10.6.0" />
@@ -59,28 +62,41 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.15.1" />
   </ItemGroup>
 
-  <!-- Aspire (orchestration + Aspire-flavored test host). 13.4 stable is the sole
-       supported line (13.3 EOL'd 2026-06-01); these publish to nuget.org. The
-       AppHost SDK attribute itself is pinned in global.json (msbuild-sdks),
-       which CPM cannot govern. -->
+  <!-- Aspire (orchestration + Aspire-flavored test host). Dev-time only: the
+       AppHost and its smoke tests are not in the release archive. These publish
+       to nuget.org. The AppHost SDK attribute itself is pinned in global.json
+       (msbuild-sdks), which CPM cannot govern, so move the two together.
+       13.6.5 is the first release outside the ranges of
+       https://github.com/advisories/GHSA-4g86-54fm-h9h8 (the dashboard SDK
+       packages the AppHost SDK brings in) and
+       https://github.com/advisories/GHSA-f7vh-h5g3-7jrh (Aspire.Hosting and
+       Aspire.Hosting.AppHost); 13.6.3 and 13.6.4 are still affected.
+       Aspire supports only its latest release (https://aspire.dev/support/):
+       13.6 left support on 2026-11-18 when 17.0 shipped, so 13.6.5 closes
+       those two advisories but gets no further fixes.
+       Aspire.Hosting, Aspire.Hosting.AppHost and Aspire.Hosting.JavaScript
+       13.6.5 depend on MessagePack 2.5.307 directly (the newest 2.5.x, past
+       the fixes for GHSA-hv8m-jj95-wg3x and GHSA-qhrr-8q5h-9q3h), so the
+       transitive MessagePack pin this file carried for 13.4.1 is gone. -->
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.4.1" />
-    <PackageVersion Include="Aspire.Hosting.Testing" Version="13.4.1" />
+    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Hosting.Testing" Version="13.6.5" />
   </ItemGroup>
 
-  <!-- Security pin (transitive). Aspire 13.4.1 transitively pulls MessagePack
-       2.5.192 (via StreamJsonRpc), which falls in the vulnerable range of
-       advisory GHSA-hv8m-jj95-wg3x (LZ4 decompression out-of-bounds read / DoS,
-       patched at 2.5.301) and of CVE-2026-92707 / GHSA-qhrr-8q5h-9q3h
-       (nested-array allocation DoS, patched at 2.5.303). Pinned to 2.5.307, the
-       newest 2.5.x: the maintainer's release notes for 2.5.303, 2.5.305 and
-       2.5.307 each carry a security fix, and Aspire 13.6.2 and later request
-       2.5.307 themselves. Collabhost does not call MessagePack directly and it
-       is not in the shipped binary; this only governs the orchestration and
-       test-host graph. Remove once the Aspire version in use requests 2.5.307
-       or later on its own. -->
-  <ItemGroup>
-    <PackageVersion Include="MessagePack" Version="2.5.307" />
+  <!-- Aspire 13.6.5 requires newer OpenTelemetry and resilience packages than
+       the ServiceDefaults versions above (OpenTelemetry.Exporter.OpenTelemetryProtocol
+       and OpenTelemetry.Extensions.Hosting >= 1.17.0, Microsoft.Extensions.Http.Resilience
+       >= 10.10.0). With transitive pinning on, the shipped versions above would
+       pin the AppHost graphs below what Aspire asks for, and restore fails with
+       NU1109. These overrides apply only to the two dev-time projects, at the
+       versions Aspire 13.6.5 itself requests, so the shipped binary keeps the
+       versions above. The API still runs from its own build output when the
+       AppHost starts it, so it runs with the shipped versions there too.
+       Delete an override once the shipped version above reaches it. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Collabhost.AppHost' Or '$(MSBuildProjectName)' == 'Collabhost.AppHost.Tests'">
+    <PackageVersion Update="Microsoft.Extensions.Http.Resilience" Version="10.10.0" />
+    <PackageVersion Update="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
+    <PackageVersion Update="OpenTelemetry.Extensions.Hosting" Version="1.17.0" />
   </ItemGroup>
 
   <!-- Test infrastructure (Collabhost.Api.Tests, Collabhost.AppHost.Tests).

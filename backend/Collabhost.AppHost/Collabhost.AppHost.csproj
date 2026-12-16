@@ -1,6 +1,20 @@
 <Project Sdk="Aspire.AppHost.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- Keep taking DCP and the Aspire dashboard from the NuGet packages this
+         project restores, not from the CLI bundle of whatever Aspire CLI a
+         contributor has installed. The package versions are pinned in this
+         repository, so a security fix in the dashboard (as in Aspire 13.6.5)
+         reaches everyone on their next restore, whatever CLI they run, and
+         the smoke tests in CI start the AppHost on the same DCP as a
+         contributor's machine. Aspire 13.5 added warning ASPIRE010 for an
+         AppHost that does not use the bundle; this is that choice, made on
+         purpose. Aspire's diagnostics page for ASPIRE010 already says C#
+         AppHosts require the bundle and report error ASPIRE013 instead;
+         13.6.5 only warns, so expect a later Aspire bump to need this
+         revisited. -->
+    <AspireUseCliBundle>false</AspireUseCliBundle>
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.JavaScript" />
