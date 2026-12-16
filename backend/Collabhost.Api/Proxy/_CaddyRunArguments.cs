@@ -2,17 +2,24 @@ using System.Text;
 
 namespace Collabhost.Api.Proxy;
 
-// Removes the `caddy run` flags that replace the configuration or the environment Collabhost
-// gives the proxy: --resume (shorthand -r) and --envfile. Written against `caddy run`'s flag set
-// (Caddy's cmd/commands.go, v2.11.9), parsed by pflag, which accepts:
+// Removes the `caddy run` arguments that replace the configuration or the environment Collabhost
+// gives the proxy: --resume (shorthand -r), --envfile, and a bare --, after which the --config
+// Collabhost appends would be a plain word rather than a flag. Written against `caddy run`'s flag
+// set (Caddy's cmd/commands.go, v2.11.9), parsed by pflag, which accepts:
 //   --resume, --resume=<bool>                      a boolean long flag
 //   --envfile <path>, --envfile=<path>             a string-slice long flag with no shorthand
 //   -r, and -r inside a cluster of shorthands      e.g. -er, -rw, -rc <path>, -rc<path>
 // In a cluster, boolean shorthands (-e, -r, -w) combine, and a shorthand that takes a value
 // (-c, -a) takes the rest of the cluster or, when nothing follows it, the next argument.
 //
-// Arguments are split as the runners split them: on whitespace, with double quotes grouping.
-// Text outside a stripped flag is kept as written.
+// The decision is made on the arguments the proxy will receive, not on the text. The text is
+// split the way the proxy's argument list is built from it: on Windows the runner hands it to
+// CreateProcess unchanged and the proxy, a Go program, splits it with Go's parser; on Linux and
+// macOS .NET splits ProcessStartInfo.Arguments. Both remove quotes and read backslashes before a
+// quote, so "--resume" and --res""ume are both --resume. The kept arguments are then written back
+// in a form both parsers read the same way, so the proxy receives exactly the list checked here
+// even where the operator's text was ambiguous, and an unclosed quote can't swallow the --config
+// Collabhost appends after it.
 internal static class CaddyRunArguments
 {
     private const char _resumeShorthand = 'r';
@@ -29,13 +36,21 @@ internal static class CaddyRunArguments
         "--pingback"
     ];
 
-    public static string StripConfigOverrides(string arguments, out List<string> stripped)
+    public static string StripConfigOverrides(string arguments, out List<string> stripped) =>
+        StripConfigOverrides
+        (
+            arguments,
+            OperatingSystem.IsWindows() ? CommandLineGrammar.Windows : CommandLineGrammar.Unix,
+            out stripped
+        );
+
+    public static string StripConfigOverrides(string arguments, CommandLineGrammar grammar, out List<string> stripped)
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
         stripped = [];
 
-        var tokens = Tokenize(arguments);
+        var tokens = Split(arguments, grammar);
         var kept = new List<string>(tokens.Count);
         var takesValue = false;
         var dropsValue = false;
@@ -55,6 +70,13 @@ internal static class CaddyRunArguments
             {
                 takesValue = false;
                 kept.Add(token);
+                continue;
+            }
+
+            // Everything after a bare -- is a plain word to pflag, the appended --config included.
+            if (token is "--")
+            {
+                stripped.Add(token);
                 continue;
             }
 
@@ -105,7 +127,7 @@ internal static class CaddyRunArguments
             kept.Add(token);
         }
 
-        return stripped.Count == 0 ? arguments : string.Join(' ', kept);
+        return string.Join(' ', kept.Select(Quote));
     }
 
     // Returns the cluster without its -r, or null when nothing is left of it. takesValue is
@@ -163,41 +185,140 @@ internal static class CaddyRunArguments
         return result.Length > 1 ? result.ToString() : null;
     }
 
-    // Splits on whitespace, keeping a double-quoted span (quotes included) inside its token.
-    private static List<string> Tokenize(string arguments)
+    // The argument list the proxy receives from this text. Both parsers split on spaces and tabs
+    // outside quotes, toggle quoting on an unescaped ", and read a run of backslashes literally
+    // unless a quote follows it, when each pair is one backslash and an odd one escapes the quote.
+    // They differ only on "" inside quotes: both read a literal ", then Go (its "prior to 2008"
+    // rule, os/exec_windows.go) leaves the quoted span and .NET (Process.Unix.cs) stays in it.
+    internal static List<string> Split(string arguments, CommandLineGrammar grammar)
     {
-        var tokens = new List<string>();
-        var current = new StringBuilder();
-        var quoted = false;
+        var result = new List<string>();
+        var index = 0;
 
-        foreach (var character in arguments)
+        while (index < arguments.Length)
         {
+            if (arguments[index] is ' ' or '\t')
+            {
+                index++;
+                continue;
+            }
+
+            result.Add(ReadArgument(arguments, ref index, grammar));
+        }
+
+        return result;
+    }
+
+    private static string ReadArgument(string arguments, ref int index, CommandLineGrammar grammar)
+    {
+        var argument = new StringBuilder();
+        var quoted = false;
+        var backslashes = 0;
+
+        while (index < arguments.Length)
+        {
+            var character = arguments[index];
+
+            if (character == '\\')
+            {
+                backslashes++;
+                index++;
+                continue;
+            }
+
             if (character == '"')
             {
-                quoted = !quoted;
-                current.Append(character);
-                continue;
-            }
+                argument.Append('\\', backslashes / 2);
 
-            if (char.IsWhiteSpace(character) && !quoted)
-            {
-                if (current.Length > 0)
+                var escaped = backslashes % 2 == 1;
+
+                backslashes = 0;
+
+                if (escaped)
                 {
-                    tokens.Add(current.ToString());
-                    current.Clear();
+                    argument.Append('"');
+                    index++;
+                    continue;
                 }
 
+                if (quoted && index + 1 < arguments.Length && arguments[index + 1] == '"')
+                {
+                    argument.Append('"');
+                    index += 2;
+                    quoted = grammar == CommandLineGrammar.Unix;
+                    continue;
+                }
+
+                quoted = !quoted;
+                index++;
                 continue;
             }
 
-            current.Append(character);
+            argument.Append('\\', backslashes);
+            backslashes = 0;
+
+            if (character is ' ' or '\t' && !quoted)
+            {
+                index++;
+
+                return argument.ToString();
+            }
+
+            argument.Append(character);
+            index++;
         }
 
-        if (current.Length > 0)
-        {
-            tokens.Add(current.ToString());
-        }
+        argument.Append('\\', backslashes);
 
-        return tokens;
+        return argument.ToString();
     }
+
+    // Writes one argument so both parsers read it back unchanged: bare when it holds no space, tab
+    // or quote (backslashes are then literal to both), otherwise quoted, with each quote escaped and
+    // the backslashes before a quote, or before the closing quote, doubled. It never writes "" inside
+    // quotes, the one form the two parsers read differently.
+    private static string Quote(string argument)
+    {
+        if (argument.Length > 0 && argument.AsSpan().IndexOfAny(' ', '\t', '"') < 0)
+        {
+            return argument;
+        }
+
+        var quoted = new StringBuilder("\"");
+        var backslashes = 0;
+
+        foreach (var character in argument)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (character == '"')
+            {
+                quoted.Append('\\', (backslashes * 2) + 1);
+            }
+            else
+            {
+                quoted.Append('\\', backslashes);
+            }
+
+            quoted.Append(character);
+            backslashes = 0;
+        }
+
+        quoted.Append('\\', backslashes * 2);
+        quoted.Append('"');
+
+        return quoted.ToString();
+    }
+}
+
+// Whose rules split the proxy's argument text: Windows, the proxy's own Go parser; Linux and
+// macOS, .NET's split of ProcessStartInfo.Arguments.
+internal enum CommandLineGrammar
+{
+    Windows,
+    Unix
 }

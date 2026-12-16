@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
+using Collabhost.Api.Proxy;
 using Collabhost.Api.StaticSite;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +17,10 @@ namespace Collabhost.Api.Tests.StaticSite;
 // The static-site folder rule where it is enforced: route generation, which every served folder
 // passes through, the boot pass, and Start. Each test boots its own Collabhost (the real Program)
 // with a proxy app, because each one moves the proxy's settings or Collabhost's rows. A host boots
-// in about a second; these tests add roughly that much each to the suite's time.
+// in about a second; these tests add roughly that much each to the suite's time. They join the
+// "Api" collection because a test there sets COLLABHOST_DATA_PATH to a folder it later deletes, and a
+// host booting meanwhile would take that folder as its data folder (see ApiFixture.cs).
+[Collection("Api")]
 public sealed class ServeRootEnforcementTests
 {
     private const string _overlapPhrase = "must not be, contain or sit inside Collabhost's own folders";
@@ -350,6 +354,173 @@ public sealed class ServeRootEnforcementTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await ReadTextAsync(response)).ShouldContain(_overlapPhrase);
+    }
+
+    // A folder whose text is local but which opens a network share (here a link to this machine's
+    // own admin share, which would serve the data folder): what Windows reports it opens decides.
+    [Fact]
+    public async Task Register_LinkToNetworkShare_Refused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "network paths are a Windows form");
+
+        await using var host = await StaticSiteGuardHost.StartAsync();
+
+        var data = host.Scratch.DataDirectory;
+        var share = $@"\\localhost\{data[0]}${data[2..]}";
+
+        Assert.SkipUnless(Directory.Exists(share), "this account can't open its own drive's admin share");
+
+        var link = Path.Combine(host.Scratch.SitesDirectory, "looks-local");
+
+        try
+        {
+            Directory.CreateSymbolicLink(link, share);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip($"creating a symbolic link needs Developer Mode or the privilege: {ex.Message}");
+        }
+
+        var response = await host.RegisterRestAsync("looks-local", link);
+        var text = await ReadTextAsync(response);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, text);
+        text.ShouldContain("opens the network path");
+    }
+
+    // Quoted and partly quoted forms of the same flags: the runners remove the quotes, so the strip
+    // has to see the arguments as the proxy will receive them. What reaches the runner is the kept
+    // list, written so that both parsers read it the same way, with the injected --config last.
+    [Theory]
+    [InlineData("run \"--resume\"", "--resume")]
+    [InlineData("run --res\"\"ume", "--resume")]
+    [InlineData("run \"-r\"", "-r")]
+    [InlineData("run -\"e\"r", "-r")]
+    [InlineData("run \"--envfile\" override.env", "--envfile override.env")]
+    [InlineData("run \"--envfile=override.env\"", "--envfile=override.env")]
+    [InlineData("run --env\"file\" \"over ride.env\"", "--envfile over ride.env")]
+    [InlineData("run -- --watch", "--")]
+    public async Task ProxyLaunch_QuotedConfigOverrideFlags_Removed(string arguments, string removed)
+    {
+        await using var host = await StaticSiteGuardHost.StartAsync();
+
+        var launched = await RelaunchProxyAsync(host, arguments);
+
+        host.Warnings.Count($"Removed '{removed}' from the proxy's arguments").ShouldBe(1);
+
+        foreach (var grammar in new[] { CommandLineGrammar.Windows, CommandLineGrammar.Unix })
+        {
+            var received = CaddyRunArguments.Split(launched, grammar);
+
+            received.ShouldNotContain("--resume");
+            received.ShouldNotContain("--");
+            received.ShouldNotContain(argument => argument.StartsWith("--envfile", StringComparison.Ordinal));
+            received.ShouldNotContain(argument => argument.Length > 1 && argument[0] == '-' && argument[1] != '-' && argument.Contains('r', StringComparison.Ordinal));
+            received[^2].ShouldBe("--config", $"{grammar} reads '{launched}' without the injected --config last");
+        }
+
+        await AssertRunnerReceivesAsync(arguments);
+        await AssertRunnerReceivesAsync(launched);
+    }
+
+    // Kept arguments keep their meaning, and an unclosed quote in the operator's text no longer
+    // swallows the --config Collabhost appends after it.
+    [Theory]
+    [InlineData("run --watch", new[] { "run", "--watch" })]
+    [InlineData("run --pidfile \"C:\\pid dir\\caddy.pid\"", new[] { "run", "--pidfile", "C:\\pid dir\\caddy.pid" })]
+    [InlineData("run --pidfile --resume", new[] { "run", "--pidfile", "--resume" })]
+    [InlineData("run --pidfile \"unclosed", new[] { "run", "--pidfile", "unclosed" })]
+    [InlineData("run --pidfile \"a\\\"b\"", new[] { "run", "--pidfile", "a\"b" })]
+    [InlineData("run --pidfile \"trailing\\\\\"", new[] { "run", "--pidfile", "trailing\\" })]
+    public async Task ProxyLaunch_KeptArguments_ReceivedUnchanged(string arguments, string[] expected)
+    {
+        await using var host = await StaticSiteGuardHost.StartAsync();
+
+        var launched = await RelaunchProxyAsync(host, arguments);
+
+        host.Warnings.Count("from the proxy's arguments").ShouldBe(0);
+
+        foreach (var grammar in new[] { CommandLineGrammar.Windows, CommandLineGrammar.Unix })
+        {
+            var received = CaddyRunArguments.Split(launched, grammar);
+
+            received.Take(expected.Length).ShouldBe(expected, false, $"{grammar} reads '{launched}' differently");
+            received.Count.ShouldBe(expected.Length + 2, $"{grammar} reads '{launched}' with extra arguments");
+            received[^2].ShouldBe("--config");
+        }
+
+        await AssertRunnerReceivesAsync(arguments);
+        await AssertRunnerReceivesAsync(launched);
+    }
+
+    // Inside quotes, "" is a literal quote to both parsers; then Go leaves the quoted span and .NET
+    // stays in it. The strip reads the operator's text the way this platform's runner will.
+    [Fact]
+    public async Task ProxyLaunch_DoubledQuoteInsideQuotes_ReadAsThisPlatformsRunnerReadsIt()
+    {
+        await using var host = await StaticSiteGuardHost.StartAsync();
+
+        const string arguments = "run --pidfile \"a\"\" b\"";
+
+        var launched = await RelaunchProxyAsync(host, arguments);
+
+        string[] expected = OperatingSystem.IsWindows()
+            ? ["run", "--pidfile", "a\"", "b"]
+            : ["run", "--pidfile", "a\" b"];
+
+        foreach (var grammar in new[] { CommandLineGrammar.Windows, CommandLineGrammar.Unix })
+        {
+            CaddyRunArguments.Split(launched, grammar).Take(expected.Length).ShouldBe(expected, false, $"{grammar} reads '{launched}' differently");
+        }
+
+        await AssertRunnerReceivesAsync(arguments);
+        await AssertRunnerReceivesAsync(launched);
+    }
+
+    // Sets the proxy's arguments and launches it again. A launch is what reads its arguments; the
+    // recording runner's proxy never leaves Starting, which Restart rejects, so kill then start.
+    private static async Task<string> RelaunchProxyAsync(StaticSiteGuardHost host, string arguments)
+    {
+        (await host.PutSettingsAsync("proxy", "process", "arguments", arguments)).IsSuccessStatusCode.ShouldBeTrue();
+
+        var proxy = await host.GetAppAsync("proxy");
+
+        await host.Supervisor.KillAppAsync(proxy.Id, CancellationToken.None);
+        await host.Supervisor.StartAppAsync(proxy.Id, CancellationToken.None);
+
+        return host.Runner.Starts[^1].Arguments ?? "";
+    }
+
+    // On Linux and macOS, hands the text to .NET's own split, the one the runners use, through a
+    // real process that prints each argument it receives, and compares it with the strip's own
+    // reading of the same text. On Windows the proxy splits the line itself with Go's parser, and
+    // there is no Go program here to ask.
+    private static async Task AssertRunnerReceivesAsync(string text)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = Process.Start
+        (
+            new ProcessStartInfo("printf", @"%s\0 " + text)
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false
+            }
+        )!;
+
+        var output = await process.StandardOutput.ReadToEndAsync();
+
+        await process.WaitForExitAsync();
+
+        output.Split('\0', StringSplitOptions.None)[..^1].ShouldBe
+        (
+            CaddyRunArguments.Split(text, CommandLineGrammar.Unix),
+            false,
+            $".NET split '{text}' differently from the strip"
+        );
     }
 
     private static async Task RegisterAndStartAsync(StaticSiteGuardHost host, string slug, string location)
