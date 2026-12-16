@@ -71,6 +71,7 @@ tools/*
 !tools/assert-windows-install-acl.ps1
 !tools/assert-windows-proxy.ps1
 !tools/set-windows-proxy-ports.ps1
+!tools/smoke-static-site-guard.ps1
 !tools/build-caddy.ps1
 !tools/build-caddy.sh
 !tools/compute-wwwroot-hash.sh
