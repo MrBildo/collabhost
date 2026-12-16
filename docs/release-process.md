@@ -104,9 +104,9 @@ Five pin files at the repo root drive the bundled Caddy build, all consumed by t
 
 | File | Shape | Purpose |
 |---|---|---|
-| `caddy.version` | Single-line plain text (e.g. `2.11.7`) | Caddy core version. Fed to `xcaddy build vX.Y.Z`. |
+| `caddy.version` | Single-line plain text (e.g. `2.11.9`) | Caddy core version. Fed to `xcaddy build vX.Y.Z`. |
 | `xcaddy.version` | Single-line plain text (e.g. `0.4.7`) | Pinned `xcaddy` itself, installed via `go install` at build time. Bumping is rare — only when xcaddy ships a build-side fix. |
-| `go.version` | Single-line plain text (e.g. `1.26.10`) | The Go toolchain Caddy is compiled with (`setup-go` reads it; `GOTOOLCHAIN=local` stops a module from switching toolchains). The workflow checks the toolchain the binary records against it. |
+| `go.version` | Single-line plain text (e.g. `1.26.12`) | The Go toolchain Caddy is compiled with (`setup-go` reads it; `GOTOOLCHAIN=local` stops a module from switching toolchains). The workflow checks the toolchain the binary records against it. |
 | `caddy-plugins.txt` | One plugin per non-comment line: `<go-module-path>  <version>  <caddy-module-id>` | Plugins baked into the build. The third column (`caddy-module-id`) is what `caddy list-modules` prints once the plugin is loaded; the workflow grep-asserts it post-build. |
 | `caddy-replaces.txt` | One override per non-comment line: `<go-module-path>  <version>` | Go module overrides (`xcaddy build --replace`), for taking a dependency's security fix before a Caddy release carries it. `tools/verify-caddy-build.sh` reads the binary (`go version -m`) and fails when an override is missing, or when the build already requires that version or a newer one (the line is then dead or holding the module back), with an instruction to delete it. Each line says why it exists. |
 

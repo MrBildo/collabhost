@@ -121,8 +121,11 @@ dashboard and the MCP tools. Deactivation can't be undone; if you deactivate the
 wrong user, create a new one.
 
 To replace **every** key (for example after someone else may have read the
-database, which stores keys in plain text; §8.0 says who should after upgrading
-to v1.10.0):
+database, which stores keys in plain text; §8.0 says who should after an
+upgrade, and §5.6 covers a static site that served Collabhost's own folder).
+The database also stores the environment variables you set on hosted apps, in
+plain text, and replacing keys doesn't change those; §5.6 lists everything
+else to replace. To replace every key:
 
 1. Sign in to the dashboard with your current admin key. Open **Users** and
    choose **+ New User**. Give it a name, choose **Administrator**, and choose
@@ -1136,6 +1139,13 @@ the machine; §8.0 says who should replace keys. If you do:
    `%ProgramData%\Collabhost\caddy\pki\` and
    `%ProgramData%\Collabhost\caddy\certificates\local\`, start the service, then
    on each device import the new root certificate and remove the old one.
+3. **Replace any secret you set as a hosted app's environment variable**
+   (connection strings, API keys): the database stores those in plain text
+   too. Change each one where it was issued, then save the new value in the
+   app's settings.
+4. **If you use or used Let's Encrypt** (`Proxy:DnsProvider` set), `caddy\`
+   also held your site certificates' private keys and the key of the proxy's
+   Let's Encrypt account; replace them as described in §9.11.5.
 
 **Uninstall:**
 
@@ -1494,7 +1504,7 @@ ${COLLABHOST_DATA_PATH}/app-data/<slug>
 `<slug>` is the app's slug. On a standard system-scope install this resolves
 to `/var/lib/collabhost/data/app-data/<slug>`; on a user-scope install it
 resolves under the user data root (default
-`~/.collabhost/data/app-data/<slug>`). Because it sits **inside** the unit's
+`~/.collabhost/bin/data/app-data/<slug>`). Because it sits **inside** the unit's
 `ReadWritePaths` by construction — the same root Collabhost's own DB and
 single-file bundle dirs use — an app told to write there works under
 `ProtectSystem=strict` with **zero systemd-unit change**.
@@ -1559,6 +1569,43 @@ Two practical notes:
   `/srv/<slug>/` and `/opt/<vendor>/<app>/` work without further action;
   `~/apps/<slug>/` does not, because home directories on Linux default to
   mode 0700.
+
+**Keep static sites away from Collabhost's own folders.** A static site serves
+every file in its folder to anyone who can open the site. Don't register one at
+a folder below, or at any folder that contains one (your home folder on a
+user-scope install, for example). Collabhost does not check for this.
+
+| Install shape | Settings and data | Proxy storage (certificate authority keys) |
+|---|---|---|
+| Linux, system (`install-system.sh`) | `/etc/collabhost/`, `/var/lib/collabhost/data/` | `/var/lib/collabhost/caddy/` |
+| Linux, user (`install.sh`) | `~/.collabhost/bin/`, and `~/.config/collabhost/` if you keep the service's secret environment files there (§5.5.1) | `~/.local/share/caddy/` |
+| macOS, user (`install.sh`) | `~/.collabhost/bin/` | `~/Library/Application Support/Caddy/` |
+| Windows, system (`install-system.ps1`) | `config\` and `data\` in `%ProgramData%\Collabhost\` | `%ProgramData%\Collabhost\caddy\` |
+| Windows, user (`install.ps1`) | `%USERPROFILE%\.collabhost\bin\` | `caddy\` in the same folder |
+| You chose other folders (`--install-path` / `-InstallPath`, `COLLABHOST_DATA_PATH`, `COLLABHOST_PROXY_STORAGE_PATH`) | the install or data folder you chose | the storage folder you chose |
+
+The settings can hold the admin key. The database in the data folder stores
+every user key, and the environment variables you set on hosted apps, in plain
+text. The proxy's storage holds the private keys of the local certificate
+authority, or, when you use Let's Encrypt, of your site certificates and the
+proxy's Let's Encrypt account. If you have a site like this, stop it and move
+its files to a folder of their own. If anyone you don't trust could open it,
+treat every file in those folders as read, and replace each secret they held:
+
+- **Every user key** (§2.1), if the site reached the settings or the data
+  folder.
+- **Secrets you set as a hosted app's environment variables**, such as
+  connection strings and API keys. Change each one where it was issued, then
+  save the new value in the app's settings. Treat the apps' own files in
+  `data/app-data/` as read too.
+- **Your DNS provider's API token and your telemetry API key**, if a file in
+  those folders held them: an environment file such as `secrets.env` or
+  `otel.env`, or a startup script next to the binary (§5.2, §5.3). Revoke them
+  with the provider and create new ones.
+- **The local certificate authority** (§9.11.4), if the site reached the
+  proxy's storage.
+- **The Let's Encrypt keys** (§9.11.5), if you set `Proxy:DnsProvider`, now or
+  before, and the site reached the proxy's storage.
 
 The recommendation, when there is no other constraint, is `/srv/<slug>/` for
 the system-scope artifact tree and `~/apps/<slug>/` for user-scope — and the
@@ -1883,6 +1930,24 @@ For a foreground launch (no service wrapper), `Ctrl-C` on the running process
 is sufficient — Collabhost's shutdown path drains its supervised children
 before exiting.
 
+**Changes in v1.10.1 to check when you upgrade.** Coming from a release before
+v1.10.0, read the v1.10.0 list below too.
+
+- **Check the folders of your static sites.** A static site whose folder is one
+  of Collabhost's own folders, or contains one, serves Collabhost's keys to
+  anyone who can open the site. That was true before v1.10.1 as well, and
+  upgrading does not change it. §5.6 lists the folders and says what to do if
+  you have such a site.
+- **The bundled proxy (Caddy 2.11.9)** answers `400` to a request whose `Host`
+  is only dots or contains a slash. On a static site with SPA fallback, a
+  trailing-slash URL to a real file (`/file.txt/`) now gets the site's
+  `index.html` instead of a redirect to the file. There is no Collabhost setting
+  for either.
+- **The `system-service` app type can't be registered.** The REST API and the
+  MCP `register_app` tool refuse it, along with any custom type whose file sets
+  `"isInternal": true`. Apps of those types that you already have keep working
+  and can be edited and deleted, but not registered again once deleted.
+
 **Changes in v1.10.0 to check when you upgrade.** Most need no step on a
 default install; each says who is affected.
 
@@ -1964,7 +2029,9 @@ default install; each says who is affected.
   local users could read the database, which stores every key in plain text
   (§5.5.4 covers that install, the local certificate authority included); on a
   Linux or macOS user-scope install, the database may have been readable by
-  other local users who can enter your home folder.
+  other local users who can enter your home folder. The database also stores
+  the environment variables you set on hosted apps in plain text, so replace
+  any secret among them too.
 
 **Breaking in v1.9.0 — the proxy-binary env override was renamed.** If you point
 Collabhost at a specific Caddy binary with the `COLLABHOST_CADDY_PATH` environment
@@ -2748,8 +2815,9 @@ and no certificate error in the verbose output.
 When `Proxy:BaseDomain` is `collab.internal` (the default), the bundled
 Caddy issues per-host certificates from its own internal CA. Operators
 running their own real domain with Let's Encrypt via DNS-01 ACME (see
-§8.4) can skip this section entirely — LE's root is in every browser and
-OS trust store by default.
+§8.4) can skip this section — LE's root is in every browser and OS trust
+store by default — except §9.11.5, which replaces their keys if someone else
+may have read them.
 
 For operators on the default internal-CA path, the discipline is: import
 Caddy's internal-CA root certificate into each device's trust store. Do
@@ -2898,9 +2966,12 @@ the per-host renewals carry the trust automatically.
 #### 9.11.4 Replacing the local certificate authority
 
 Replace the certificate authority if someone else may have read its private
-key (`root.key`), for example on a shared machine. Afterwards every device that
+key (`root.key`), for example on a shared machine, or through a static site
+whose folder contained the proxy's storage (§5.6). Afterwards every device that
 trusted the old root has to trust the new one instead; until it does, browsers
-on that device warn about the dashboard and your apps.
+on that device warn about the dashboard and your apps. If you use Let's Encrypt
+(`Proxy:DnsProvider` set), its keys are in the same folder and these steps
+don't replace them; §9.11.5 does.
 
 1. **Find the proxy's storage folder** for your install:
 
@@ -3017,6 +3088,102 @@ Start-Service CollabhostUser                                   # or start collab
    - **Firefox, iOS, Android:** delete the old "Collabhost Local Authority"
      certificate in the settings where you added it, then import the new one.
 
+#### 9.11.5 Replacing Let's Encrypt keys
+
+When `Proxy:DnsProvider` is set (§8.4), the proxy gets its site certificates
+from Let's Encrypt. It keeps their private keys, and the key of the Let's
+Encrypt account it registered, in its storage folder (the table in §9.11.4,
+step 1):
+
+```
+<storage folder>/certificates/acme-v02.api.letsencrypt.org-directory/<host>/<host>.key    one folder per host name, with <host>.crt beside the key
+<storage folder>/acme/acme-v02.api.letsencrypt.org-directory/users/default/default.key    the account key
+```
+
+They stay there after you unset `Proxy:DnsProvider`, so look for those two
+folders rather than at the setting. Replace them if someone else may have
+read them, for example through a static site whose folder contained the
+proxy's storage (§5.6). Nothing changes on your devices afterwards: they
+already trust Let's Encrypt.
+
+1. **Replace the DNS provider's API token first** if it may have been read
+   too: revoke it at the provider, create a new one, and put it where the old
+   one was (§8.4, step 3). The proxy needs a working token to get the new
+   certificates.
+
+2. **Revoke each exposed certificate** while you still have its key.
+   Collabhost and its proxy have no command for this; Certbot, the client
+   Let's Encrypt recommends, does it with the certificate file and its key. It
+   signs the request with that key, so it needs no Let's Encrypt account and
+   can run on any machine that has the two files. Certbot no longer supports
+   Windows: on a Windows install, copy the two files into WSL or to a Linux
+   machine (from an elevated PowerShell on a system install), install Certbot
+   there as https://certbot.eff.org/instructions says, and give it the
+   copies' paths. Once per host folder:
+
+   ```sh
+   sudo certbot revoke --non-interactive --no-delete-after-revoke --reason keyCompromise \
+     --cert-path "<storage folder>/certificates/acme-v02.api.letsencrypt.org-directory/<host>/<host>.crt" \
+     --key-path "<storage folder>/certificates/acme-v02.api.letsencrypt.org-directory/<host>/<host>.key"
+   ```
+
+   Certbot answers "Congratulations! You have successfully revoked the
+   certificate". Let's Encrypt explains revoking at
+   https://letsencrypt.org/docs/revoking/. A folder named
+   `acme-staging-v02.api.letsencrypt.org-directory` holds test certificates
+   that no browser trusts; they need no revoking.
+
+3. **Stop Collabhost.** The proxy stops with it.
+
+4. **Delete two folders** inside the storage folder: `certificates/` and
+   `acme/`. The proxy gets everything in them again.
+
+5. **Start Collabhost.** The proxy registers a new Let's Encrypt account and
+   gets a new certificate, with a new key, for each host. Start any app that
+   doesn't start on its own. If you no longer use Let's Encrypt, it does
+   neither; skip step 6.
+
+The commands for steps 3 to 5:
+
+```sh
+# Linux, system install
+sudo systemctl stop collabhost
+sudo rm -rf /var/lib/collabhost/caddy/certificates /var/lib/collabhost/caddy/acme
+sudo systemctl start collabhost
+
+# Linux / macOS, user install (stop it the way you run it: Ctrl+C, or the user service)
+systemctl --user stop collabhost.service                       # if you use the user service
+rm -rf ~/.local/share/caddy/certificates ~/.local/share/caddy/acme                                  # Linux
+rm -rf ~/Library/Application\ Support/Caddy/certificates ~/Library/Application\ Support/Caddy/acme  # macOS
+systemctl --user start collabhost.service                      # or start collabhost again
+```
+
+```powershell
+# Windows, system install (elevated PowerShell)
+Stop-Service Collabhost
+Remove-Item -Recurse -Force "$env:ProgramData\Collabhost\caddy\certificates", "$env:ProgramData\Collabhost\caddy\acme"
+Start-Service Collabhost
+
+# Windows, user install (elevated PowerShell if you use the user service; Ctrl+C in the console window otherwise)
+Stop-Service CollabhostUser                                    # if you use the user service
+Remove-Item -Recurse -Force "$HOME\.collabhost\bin\caddy\certificates", "$HOME\.collabhost\bin\caddy\acme"
+Start-Service CollabhostUser                                   # or start collabhost.exe again
+```
+
+6. **Check.** Each host folder under `certificates/` has a `.key` file dated
+   after step 5, and the certificate a browser shows for each host was issued
+   today.
+
+7. **Watch for certificates you didn't ask for.** Let's Encrypt lets an
+   account reuse a proof that it controls a host name for up to 30 days, so
+   whoever has the old account key may be able to get certificates for your
+   host names until then, without your DNS token, and to revoke the ones your
+   proxy has. Search for your domain in a certificate transparency log such
+   as https://crt.sh during that time. If a certificate appears that your
+   proxy didn't get, revoke it as Let's Encrypt's guide describes under
+   "Using a different authorized account" (with Certbot, run where step 2 ran
+   it).
+
 ### 9.12 User-type changes are not picked up (Linux)
 
 Collabhost watches the user-types directory (the path resolved from
@@ -3030,10 +3197,9 @@ The watcher works on local filesystems but has known gaps:
 - **Container overlay mounts** (Docker, Podman) — bind-mounts from the
   host into a container can mask the inotify events the watcher relies on.
 
-When `aspire add my-app --type custom-type` (or any other path that adds,
-edits, or removes a JSON file under the user-types directory) does not
-show up in the dashboard within a few seconds, send Collabhost a `SIGHUP`
-to force a reload:
+When you add, edit, or remove a JSON file in the user-types directory and the
+change does not show up in the dashboard within a few seconds, send Collabhost
+a `SIGHUP` to force a reload:
 
 ```sh
 # Find the running PID. systemd user-unit or system-unit:
@@ -3050,7 +3216,7 @@ Collabhost logs the reload trigger and the resulting type counts at
 
 ```
 TypeStore reload triggered by SIGHUP
-TypeStore reloaded: 5 built-in + 2 user types, 7 bindings
+TypeStore reloaded: 7 built-in + 2 user types, 53 bindings
 ```
 
 If the new type still does not appear after the SIGHUP, validation failed

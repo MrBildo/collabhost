@@ -2,6 +2,64 @@
 
 All notable changes to Collabhost are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## v1.10.1 — 2026-12-16
+
+A security release. It updates the bundled proxy (Caddy 2.11.9, built with Go 1.26.12 and a newer Go networking library), the bundled .NET runtime (10.0.16) and the dashboard's router. One of the proxy fixes closes a hole that anyone who can reach the proxy's port can use, so update every install. One exposure is **not** closed by this release: a static site whose folder contains Collabhost's own files serves them, keys included. Read the upgrade note.
+
+### Security
+
+- **The proxy no longer spends seconds of CPU on one hostile TLS handshake** ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051), CVE-2026-97044). Anyone who could reach the proxy's port could send a handshake with a very long, non-ASCII server name and make the proxy spend several seconds of CPU on it, before any authentication. v1.10.0 is affected. Fixed by building the proxy with `golang.org/x/net` v0.64.0.
+- **A hosted app or upstream can no longer tie up the proxy with one response** ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052), CVE-2026-97047). A response that announced a very large number of trailer names in its `Trailer` header made the proxy spend many seconds of CPU on it when the client connected over HTTP/2 (browsers do, over TLS). It didn't matter whether the app was one Collabhost runs or an external route, or whether the upstream spoke `http` or `https`. Whoever controls an upstream's response headers could slow the proxy for every route; a client alone could not. v1.10.0 is affected. Fixed by the same `golang.org/x/net` update.
+- **Bundled Caddy updated from 2.11.7 to 2.11.9**, built with Go 1.26.12. The fixes that reach a Collabhost install:
+  - on a static site with SPA fallback turned on, a request such as `/config.json/./` could get past path rules, so the site's runtime configuration and its path-scoped response headers were skipped, and the `config.json` in the site's own folder was served instead ([GHSA-25cw-38mq-q7m6](https://github.com/caddyserver/caddy/security/advisories/GHSA-25cw-38mq-q7m6));
+  - connection-control headers are now removed from a hosted app's interim (1xx) responses too, which completes the fix for [CVE-2026-55458](https://github.com/caddyserver/caddy/security/advisories/GHSA-8qx7-j2v2-x6q5).
+
+  The same releases fix advisories in features Collabhost doesn't configure: site folders built from the request's host name ([GHSA-r766-rf9f-588h](https://github.com/caddyserver/caddy/security/advisories/GHSA-r766-rf9f-588h), High), `rewrite` with the file matcher's remainder ([GHSA-69hv-5jfc-mvmv](https://github.com/caddyserver/caddy/security/advisories/GHSA-69hv-5jfc-mvmv)), FastCGI ([GHSA-f278-mgc7-46j3](https://github.com/caddyserver/caddy/security/advisories/GHSA-f278-mgc7-46j3), and GHSA-q34h-28rj-5hjm and GHSA-9cr8-wmhh-39pm in [Caddy's 2.11.9 notes](https://github.com/caddyserver/caddy/releases/tag/v2.11.9)) and the go-jose v4 library, which only the ACME server uses on untrusted input ([GHSA-mgcc-cww5-fp2q](https://github.com/advisories/GHSA-mgcc-cww5-fp2q), High).
+- **A static site whose folder contains Collabhost's own files still serves them.** That includes the proxy's private keys, the database (which stores every user key, and the environment variables you set on hosted apps, in plain text) and `appsettings.json`. It affects every install type and every earlier release, and only if you registered such a site. Caddy 2.11.9's fix for part of this ([GHSA-jf74-f69g-hcj9](https://github.com/caddyserver/caddy/security/advisories/GHSA-jf74-f69g-hcj9)) doesn't protect a Collabhost install: it hides the proxy's storage folder only on a Windows user install, and there a request that changes the case of the folder's name (`/CADDY/` for `/caddy/`) still gets the keys. Collabhost doesn't check for this yet, so see the upgrade note.
+- **Go 1.26.11 and 1.26.12** also fix flaws in Go's own HTTP code: [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (CVE-2026-97054), [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037) (CVE-2026-97048), [GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039) (CVE-2026-97049) and [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) (CVE-2026-97053). We haven't assessed whether these could be reached through Collabhost.
+- **If you scan the proxy binary:** the `golang.org/x/net` update also clears [GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860), [GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866) and [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932). A scanner will still list eight findings, in the OpenTelemetry, klauspost/compress, chi and go-jose v3 libraries (go-jose v3 has no fixed version). None of them can be reached through the configuration Collabhost generates: the first three are in Caddy features it doesn't turn on, and go-jose v3 runs only when the proxy's internal certificate authority signs the proxy's own requests, which carry nothing a client sends.
+- **Bundled .NET runtime updated from 10.0.13 to 10.0.16.** This rolls Microsoft's October, November and December .NET security updates: 43 CVEs. Three are Critical: a flaw in Brotli decompression that is being exploited (CVE-2026-111497), one in SignalR (CVE-2026-114146) and one in Microsoft QUIC on Windows (CVE-2026-135352). By our reading of the code, Collabhost uses none of the three features: it doesn't decompress requests or responses or call the Brotli APIs, has no SignalR, and doesn't serve HTTPS (which QUIC needs) on its own listener. Microsoft's [.NET 10 release notes](https://github.com/dotnet/core/blob/main/release-notes/10.0/README.md) list them all.
+- **Also updated:** SQLite (SQLitePCLRaw 2.1.14, SQLite 3.54.0) and Microsoft.OpenApi 2.13.0, with the .NET 10.0.16 package family.
+- **Dashboard:** react-router updated to 7.18.7 ([GHSA-2rq8-3rm6-2w8f](https://github.com/advisories/GHSA-2rq8-3rm6-2w8f) and [GHSA-qhgm-jj2j-75wj](https://github.com/advisories/GHSA-qhgm-jj2j-75wj), both High). Neither advisory reaches the dashboard, which renders only in the browser and uses neither the affected server rendering nor framework mode; the update is for scanners.
+
+### Changed
+
+- **Registration refuses `system-service`.** Creating an app of type `system-service` (the proxy's own type) through the REST API or the MCP `register_app` tool is now refused with an error that lists the types you can register. So is a custom app type whose definition file sets `"isInternal": true`; such a type was already left out of the type lists. The proxy app Collabhost seeds for itself is unaffected, and a `system-service` app you registered by hand on an earlier version keeps working and can still be edited and deleted; it cannot be registered again once deleted.
+- **The MCP server's text is corrected.** Its instructions and tool descriptions now list the six built-in types you can register, describe static sites and external routes as Collabhost treats them, say what `stop_app` does on Linux and on Windows, and no longer mention how our own agents store their keys. The instructions now also say that a call carrying both an `authKey` and an `X-User-Key` header for different users is refused.
+- **Caddy 2.11.9 behaviour you may notice:**
+  - a request whose `Host` is only dots, or contains a slash, now gets 400 from the proxy;
+  - on a static site with SPA fallback, a trailing-slash URL to a real file (`/file.txt/`) now gets the site's `index.html` instead of a redirect to the file.
+
+### Upgrade notes
+
+- **Check the folders of your static sites.** Don't point a static site at one of the folders below, or at any folder that contains one, such as your home folder on a user install:
+
+  | Install | Folders to keep out of a static site |
+  |---|---|
+  | Windows, user | the install folder, `%USERPROFILE%\.collabhost\bin` by default (it holds the settings, the data and the proxy's storage in `caddy\`) |
+  | Windows, system | `%ProgramData%\Collabhost` and its `config`, `data` and `caddy` folders (`caddy` is the proxy's storage) |
+  | Linux, user | `~/.collabhost/bin` and its `data` folder, the proxy's storage in `~/.local/share/caddy`, and `~/.config/collabhost` (where INSTALL.md suggests keeping secrets for the service) |
+  | Linux, system | `/var/lib/collabhost` and its `data` and `caddy` folders (`caddy` is the proxy's storage), and `/etc/collabhost` |
+  | macOS, user | `~/.collabhost/bin` and its `data` folder, and the proxy's storage in `~/Library/Application Support/Caddy` |
+
+  If you chose another install, data or proxy storage folder (`--install-path` or `-InstallPath`, `COLLABHOST_DATA_PATH`, `COLLABHOST_PROXY_STORAGE_PATH`), the folder you chose counts instead.
+
+  If you have such a site, stop it and move its files to a folder of their own. Updating doesn't do this for you. If anyone you don't trust could open the site, treat every file in those folders as read, and replace each secret they held:
+
+  - **every user key** (INSTALL.md §2.1), if the site reached the data folder or `appsettings.json`;
+  - **secrets you set as a hosted app's environment variables**, such as connection strings and API keys. The database stores them in plain text: change each one where it was issued and save the new value in the app's settings. Treat the apps' own files in `data/app-data/` as read too;
+  - **your DNS provider's API token and your telemetry API key**, if a file in those folders held them (an environment file such as `secrets.env` or `otel.env`, or a startup script next to the binary): revoke them with the provider and create new ones;
+  - **the proxy's certificate authority** (INSTALL.md §9.11.4), if the site reached the proxy's storage, then trust the new root on your devices;
+  - **the Let's Encrypt keys**, if you set a DNS provider, now or before, and the site reached the proxy's storage, which then also holds your site certificates' private keys and the key of its Let's Encrypt account. INSTALL.md §9.11.5 says how to revoke those certificates and replace both.
+
+### For contributors
+
+- **Vite 6.4.6** fixes [CVE-2026-140097](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) (Critical), which is being exploited against Vite dev servers reachable from the network (`--host`). Installed copies of Collabhost don't run Vite. Run `npm ci` before working on the frontend.
+- **Aspire 13.6.5** for the dev-time AppHost fixes [GHSA-4g86-54fm-h9h8](https://github.com/advisories/GHSA-4g86-54fm-h9h8) (Critical, in the dashboard the AppHost starts) and [GHSA-f7vh-h5g3-7jrh](https://github.com/advisories/GHSA-f7vh-h5g3-7jrh) (High). On Linux and macOS, update your Aspire CLI to 13.6.5 too: versions 13.2.0 to 13.6.4 have two High advisories of their own ([GHSA-q6jf-24jf-m3cg](https://github.com/advisories/GHSA-q6jf-24jf-m3cg), [GHSA-m63f-xhvm-6mv5](https://github.com/advisories/GHSA-m63f-xhvm-6mv5)); CONTRIBUTING.md has the command. Aspire 13.6 is already out of upstream support; moving to a newer Aspire is separate work.
+- **semver 6.3.2** (dev-only, [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)) and **vitest 4.1.12** (clears the test toolchain's open advisories).
+- **Release pipeline:** GitHub's Windows runners dropped `unzip`, so the release build now opens the Windows archive with PowerShell. On every platform it also compares each extracted file with the original, so a damaged archive fails the build before anything is signed.
+- **.NET dependency alerts:** a new workflow sends GitHub the backend's resolved package versions on every push to `main`, so Dependabot can match them against advisories.
+
 ## v1.10.0 — 2026-10-24
 
 A security release. Every bundled runtime is updated, and the backend, the dashboard, the installers, the Linux and Windows services and the release pipeline are hardened. Update to pick up the fixes, and read the upgrade notes: some of them ask you to act.
