@@ -502,31 +502,56 @@ jobs:
             wwwroot \
             wwwroot.sha256
 
-      # Contract verification: open the archive in a temp directory and
-      # assert all eight items are present. Fails the leg hard if anything
-      # is missing. Cheap safety net for a workflow that can't be dry-run.
+      # Open the finished archive in a temp directory for the contract check
+      # below. The zip is opened with Expand-Archive, not unzip: unzip is not
+      # part of Windows, it only ever came along with Git for Windows, which
+      # dropped it in 2.56.1.windows.2. Expand-Archive ships in the same
+      # PowerShell module as the Compress-Archive that wrote the zip, and it is
+      # what docs/install.ps1 and docs/install-system.ps1 open it with.
+      - name: Extract archive for verification (zip)
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        env:
+          VER: ${{ needs.extract-version.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verifyDir = "verify-$env:RID"
+          if (Test-Path -LiteralPath $verifyDir) {
+            Remove-Item -LiteralPath $verifyDir -Recurse -Force
+          }
+          Expand-Archive -LiteralPath "collabhost-$env:VER-$env:RID.zip" `
+                         -DestinationPath $verifyDir
+
+      - name: Extract archive for verification (tar.gz)
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        env:
+          VER: ${{ needs.extract-version.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+
+          VERIFY_DIR="verify-${RID}"
+          rm -rf "${VERIFY_DIR}"
+          mkdir -p "${VERIFY_DIR}"
+          tar -xzf "collabhost-${VER}-${RID}.tar.gz" -C "${VERIFY_DIR}"
+
+      # Contract verification: assert all eight items are present in the
+      # extracted archive. Fails the leg hard if anything is missing, or if
+      # nothing was extracted.
       - name: Verify archive contents
         shell: bash
         env:
           VER: ${{ needs.extract-version.outputs.version }}
           RID: ${{ matrix.rid }}
-          EXT: ${{ matrix.ext }}
           CADDY_BIN: ${{ matrix.caddy_bin }}
           COLLABHOST_BIN: ${{ matrix.collabhost_bin }}
           WWWROOT_HASH: ${{ steps.wwwroot-hash.outputs.HASH }}
         run: |
           set -euo pipefail
 
-          ARCHIVE="collabhost-${VER}-${RID}.${EXT}"
           VERIFY_DIR="verify-${RID}"
-
-          rm -rf "${VERIFY_DIR}"
-          mkdir -p "${VERIFY_DIR}"
-
-          case "${ARCHIVE}" in
-            *.zip)    unzip -q "${ARCHIVE}" -d "${VERIFY_DIR}" ;;
-            *.tar.gz) tar -xzf "${ARCHIVE}" -C "${VERIFY_DIR}" ;;
-          esac
 
           echo "Archive listing:"
           (cd "${VERIFY_DIR}" && find . -type f | sort)
