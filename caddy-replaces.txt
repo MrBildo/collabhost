@@ -14,5 +14,11 @@
 #
 # Lines starting with `#` and blank lines are ignored.
 #
-# No overrides today. Caddy 2.11.8 and later require golang.org/x/net v0.60.0
-# themselves, which retired the override this file carried for 2.11.7.
+# golang.org/x/net v0.64.0: fixes two CPU-exhaustion advisories in code Caddy
+# runs. GO-2026-7052 is in the HTTP/2 server Caddy configures on every TLS
+# listener (a backend that answers with very many trailers), and GO-2026-7051
+# is in hostname conversion (IDNA), which Caddy's certificate lookup applies to
+# the server name a client sends. Caddy 2.11.9 requires v0.60.0. This version
+# of x/net also raises the golang.org/x/crypto, x/sys and x/text versions the
+# build selects.
+golang.org/x/net  v0.64.0
