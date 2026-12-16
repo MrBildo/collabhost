@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using System.Net;
+using System.Text;
 
 using Collabhost.Api.Capabilities;
 using Collabhost.Api.Capabilities.Configurations;
@@ -11,7 +11,7 @@ using Collabhost.Api.Supervisor;
 namespace Collabhost.Api.StaticSite;
 
 // The one rule for the folder a file-server app (a static site, or any app type whose routing
-// serves files) may have the proxy serve. A folder passes only when all three hold.
+// serves files) may have the proxy serve. A folder passes only when all of these hold.
 //
 // Its text holds no braces. The proxy reads the root as a template on every request, expanding
 // placeholders (request headers among them, so a visitor could choose the folder) and dropping
@@ -20,6 +20,14 @@ namespace Collabhost.Api.StaticSite;
 //
 // Its text is a full path. The proxy resolves a relative root against its own working folder,
 // which is an editable setting of the proxy app, so a relative root names no fixed folder.
+//
+// It is a local folder. On Windows a network path (UNC, in any spelling, or a drive or link that
+// opens one) is refused: a share of this machine's own disk would serve Collabhost's folders
+// under a path that shares no segment with theirs, and no list of this machine's names is
+// complete.
+//
+// It isn't a folder whose contents depend on the process opening it (/proc on Linux, /dev/fd on
+// macOS): the guard resolves the folder in Collabhost's process and the proxy opens it in its own.
 //
 // It doesn't overlap any folder Collabhost or its proxy keeps secrets in: it isn't one, doesn't
 // contain one, and doesn't sit inside one. Both sides are canonicalized first (links resolved,
@@ -108,7 +116,7 @@ public sealed class ServeRootGuard
 
         LogWhenChanged(protectedFolders, unresolved);
 
-        return new ServeRootCheck(canonical);
+        return new ServeRootCheck(canonical, ProcessDependentFolders.Enumerate());
     }
 
     // The verdict for one root, working the protected set out for it alone.
@@ -290,7 +298,15 @@ public sealed class ServeRootCheck
 {
     private readonly IReadOnlyList<CanonicalFolder> _protected;
 
-    internal ServeRootCheck(IReadOnlyList<CanonicalFolder> protectedFolders) => _protected = protectedFolders;
+    private readonly IReadOnlyList<ProcessFolder> _processFolders;
+
+    internal ServeRootCheck(IReadOnlyList<CanonicalFolder> protectedFolders, IReadOnlyList<string> processFolders)
+    {
+        _protected = protectedFolders;
+        _processFolders = [.. processFolders.Select(path => new ProcessFolder(path, PathComparison.Segments(path)))];
+    }
+
+    private sealed record ProcessFolder(string Path, string[] Segments);
 
     public ServeRootVerdict Check(string location)
     {
@@ -316,28 +332,69 @@ public sealed class ServeRootCheck
             );
         }
 
-        if (DescribeUncheckablePath(location) is { } uncheckable)
-        {
-            return ServeRootVerdict.Refused
-            (
-                ServeRootRefusalReason.CouldNotVerify,
-                $"artifact.location: couldn't verify '{location}': {uncheckable}. Use a local path."
-            );
-        }
-
-        string[] segments;
+        string fullPath;
 
         try
         {
-            segments = PathComparison.Segments(PathCanonicalizer.Canonicalize(location));
+            fullPath = Path.GetFullPath(location);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or PathTooLongException or NotSupportedException)
+        {
+            return CouldNotVerify(location, ex.Message);
+        }
+
+        // Decided on the path as Windows will open it, not on the text: every spelling of a network
+        // path (forward or mixed slashes included) comes out of GetFullPath starting with \\.
+        if (IsDevicePath(fullPath))
         {
             return ServeRootVerdict.Refused
             (
                 ServeRootRefusalReason.CouldNotVerify,
-                $"artifact.location: couldn't verify the folder '{location}': {ex.Message} "
-                + "Fix access to the folder, then try again."
+                $"artifact.location: '{location}' is a device path, which can't be compared with Collabhost's own folders. "
+                + "Use the local path of a folder of the site's own."
+            );
+        }
+
+        if (IsNetworkPath(fullPath))
+        {
+            return NetworkPath(location, "is a network path");
+        }
+
+        string canonical;
+
+        try
+        {
+            canonical = PathCanonicalizer.Canonicalize(fullPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
+        {
+            return CouldNotVerify(location, ex.Message);
+        }
+
+        // A local-looking path can still open a network share: a mapped drive, or a link to a
+        // share. Windows reports where it really opens.
+        if (IsNetworkPath(canonical))
+        {
+            return NetworkPath(location, $"opens the network path '{canonical}'");
+        }
+
+        var segments = PathComparison.Segments(canonical);
+
+        foreach (var folder in _processFolders)
+        {
+            var relation = PathComparison.Relate(segments, folder.Segments);
+
+            if (relation == PathRelation.Unrelated)
+            {
+                continue;
+            }
+
+            return ServeRootVerdict.Refused
+            (
+                ServeRootRefusalReason.ProcessFolder,
+                $"artifact.location: '{location}' {Verb(relation)} '{folder.Path}', whose contents depend on which process "
+                + "opens it, so the proxy would serve something other than the folder Collabhost checked. "
+                + "Give the site a folder of its own."
             );
         }
 
@@ -350,17 +407,10 @@ public sealed class ServeRootCheck
                 continue;
             }
 
-            var verb = relation switch
-            {
-                PathRelation.Is => "is",
-                PathRelation.Contains => "contains",
-                _ => "sits inside"
-            };
-
             return ServeRootVerdict.Refused
             (
                 ServeRootRefusalReason.Overlap,
-                $"artifact.location: '{location}' {verb} {folder.Folder.Label} ('{folder.Folder.Path}'). "
+                $"artifact.location: '{location}' {Verb(relation)} {folder.Folder.Label} ('{folder.Folder.Path}'). "
                 + "A static site's folder must not be, contain or sit inside Collabhost's own folders; "
                 + "give the site a folder of its own."
             );
@@ -369,33 +419,120 @@ public sealed class ServeRootCheck
         return ServeRootVerdict.Accepted(new ServeRoot(location));
     }
 
-    // Windows device paths (\\?\, \\.\) and UNC paths whose host is this machine: canonicalization
-    // can't map them back to the local path they name, so they can't be compared.
-    private static string? DescribeUncheckablePath(string location)
+    private static string Verb(PathRelation relation) => relation switch
     {
-        if (!OperatingSystem.IsWindows())
+        PathRelation.Is => "is",
+        PathRelation.Contains => "contains",
+        _ => "sits inside"
+    };
+
+    private static ServeRootVerdict CouldNotVerify(string location, string detail) =>
+        ServeRootVerdict.Refused
+        (
+            ServeRootRefusalReason.CouldNotVerify,
+            $"artifact.location: couldn't verify the folder '{location}': {detail} "
+            + "Fix access to the folder, then try again."
+        );
+
+    // Refused whatever machine the share is on. No list of this machine's names can be complete
+    // (its addresses on every network, Windows' IPv6-literal host names, DNS and hosts-file
+    // aliases), and a share of its own disk would serve Collabhost's folders under a path that
+    // shares no segment with theirs.
+    private static ServeRootVerdict NetworkPath(string location, string what) =>
+        ServeRootVerdict.Refused
+        (
+            ServeRootRefusalReason.NetworkPath,
+            $"artifact.location: '{location}' {what}. Collabhost can't tell a share on another machine from a share "
+            + "of its own disk, so static sites are served only from local folders. "
+            + "Copy the site to a local folder of its own."
+        );
+
+    // \\?\ and \\.\ (the Win32 device namespaces) and \??\ (the NT one, which Windows also opens).
+    private static bool IsDevicePath(string fullPath) =>
+        OperatingSystem.IsWindows()
+            && (fullPath.StartsWith(@"\\?\", StringComparison.Ordinal)
+                || fullPath.StartsWith(@"\\.\", StringComparison.Ordinal)
+                || fullPath.StartsWith(@"\??\", StringComparison.Ordinal));
+
+    private static bool IsNetworkPath(string fullPath) =>
+        OperatingSystem.IsWindows() && fullPath.StartsWith(@"\\", StringComparison.Ordinal);
+}
+
+// Folders whose contents depend on which process opens them. The guard resolves a folder in
+// Collabhost's process and the proxy opens it in its own, so through one of these the two see
+// different folders: /proc/self is Collabhost's process entry to the guard and the proxy's own to
+// the proxy, whose root, working folder and open files it holds. /dev/fd is the same on macOS (on
+// Linux it is a link into /proc). A procfs mounted somewhere else is found in the mount table.
+// Windows has no such folder.
+internal static class ProcessDependentFolders
+{
+    private const string _mountTable = "/proc/self/mounts";
+
+    public static IReadOnlyList<string> Enumerate()
+    {
+        if (OperatingSystem.IsWindows())
         {
-            return null;
+            return [];
         }
 
-        if (location.StartsWith(@"\\?\", StringComparison.Ordinal) || location.StartsWith(@"\\.\", StringComparison.Ordinal))
+        var folders = new List<string> { "/proc", "/dev/fd" };
+
+        try
         {
-            return "device paths can't be compared with Collabhost's folders";
+            foreach (var line in File.ReadLines(_mountTable))
+            {
+                // device mount-point type options dump pass, the mount point octal-escaped.
+                var fields = line.Split(' ');
+
+                if (fields.Length > 2 && string.Equals(fields[2], "proc", StringComparison.Ordinal))
+                {
+                    var mountPoint = UnescapeOctal(fields[1]);
+
+                    if (!folders.Contains(mountPoint, StringComparer.Ordinal))
+                    {
+                        folders.Add(mountPoint);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No mount table (macOS) or none readable: the fixed folders still apply.
         }
 
-        if (!location.StartsWith(@"\\", StringComparison.Ordinal))
+        return folders;
+    }
+
+    // The mount table writes a space, tab, newline or backslash in a path as \ and three octal digits.
+    private static string UnescapeOctal(string field)
+    {
+        if (!field.Contains('\\', StringComparison.Ordinal))
         {
-            return null;
+            return field;
         }
 
-        var host = location[2..].Split('\\', 2)[0];
+        var result = new StringBuilder(field.Length);
+        var index = 0;
 
-        var local = host is "." or "localhost"
-            || string.Equals(host, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-            || (IPAddress.TryParse(host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
+        while (index < field.Length)
+        {
+            if (field[index] == '\\'
+                && index + 3 < field.Length
+                && IsOctal(field[index + 1]) && IsOctal(field[index + 2]) && IsOctal(field[index + 3]))
+            {
+                result.Append((char)(((field[index + 1] - '0') * 64) + ((field[index + 2] - '0') * 8) + (field[index + 3] - '0')));
+                index += 4;
 
-        return local ? "a network path to this machine can't be compared with Collabhost's folders" : null;
+                continue;
+            }
+
+            result.Append(field[index]);
+            index++;
+        }
+
+        return result.ToString();
+
+        static bool IsOctal(char character) => character is >= '0' and <= '7';
     }
 }
 
@@ -404,7 +541,9 @@ public enum ServeRootRefusalReason
     Brace,
     Relative,
     Overlap,
-    CouldNotVerify
+    CouldNotVerify,
+    NetworkPath,
+    ProcessFolder
 }
 
 public sealed record ServeRootVerdict(ServeRoot? Root, ServeRootRefusalReason? Reason, string? Message)

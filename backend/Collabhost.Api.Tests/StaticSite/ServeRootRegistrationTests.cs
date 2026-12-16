@@ -22,7 +22,8 @@ namespace Collabhost.Api.Tests.StaticSite;
 // with the same reason (or both accept it). The reason is asserted, not only the status: where the
 // test runner's own folders are Collabhost's (the program folder is the test binaries' folder), a
 // relative folder can also overlap, and only the reason tells a working text check from a
-// missing one.
+// missing one. In the "Api" collection for the reason ServeRootEnforcementTests gives.
+[Collection("Api")]
 public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host host)
     : IClassFixture<ServeRootRegistrationTests.Host>
 {
@@ -31,7 +32,10 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
         Accepted,
         Brace,
         Relative,
-        Overlap
+        Overlap,
+        NetworkPath,
+        DevicePath,
+        ProcessFolder
     }
 
     public static TheoryData<string, Expect> Cases()
@@ -70,6 +74,27 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
             data.Add("escaped brace that walks back to the parent", Expect.Brace);
             data.Add("drive-relative", Expect.Relative);
             data.Add("data folder in another case", Expect.Overlap);
+
+            // Network paths, whatever machine they name and however they are spelled. Each of the
+            // ones naming this machine served the proxy's keys before the rule.
+            data.Add(@"UNC to localhost's admin share", Expect.NetworkPath);
+            data.Add("UNC with forward slashes", Expect.NetworkPath);
+            data.Add("UNC with mixed slashes", Expect.NetworkPath);
+            data.Add("UNC to this machine's name", Expect.NetworkPath);
+            data.Add("UNC to this machine's IPv6-literal host name", Expect.NetworkPath);
+            data.Add("UNC to an address that doesn't answer", Expect.NetworkPath);
+            data.Add("device path", Expect.DevicePath);
+            data.Add("NT device path", Expect.DevicePath);
+        }
+        else
+        {
+            // Folders whose contents depend on the process opening them: through /proc/self the
+            // proxy would serve its own root, working folder and open files.
+            data.Add("/proc/self", Expect.ProcessFolder);
+            data.Add("/proc", Expect.ProcessFolder);
+            data.Add("/proc/thread-self", Expect.ProcessFolder);
+            data.Add("/proc/self/cwd/..", Expect.ProcessFolder);
+            data.Add("/dev/fd", Expect.ProcessFolder);
         }
 
         return data;
@@ -163,6 +188,9 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
         Expect.Brace => "contains '{' or '}'",
         Expect.Relative => "is not a full path",
         Expect.Overlap => "must not be, contain or sit inside Collabhost's own folders",
+        Expect.NetworkPath => "static sites are served only from local folders",
+        Expect.DevicePath => "is a device path",
+        Expect.ProcessFolder => "whose contents depend on which process opens it",
         _ => throw new ArgumentOutOfRangeException(nameof(expect))
     };
 
@@ -276,6 +304,15 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
                 "escaped brace that walks back to the parent" => sites + @"\a\{\..\..\collabhost-data",
                 "drive-relative" => "C:site",
                 "data folder in another case" => data.ToUpperInvariant(),
+                "UNC to localhost's admin share" => AdminShare(@"\\localhost\", data),
+                "UNC with forward slashes" => AdminShare("//localhost/", data).Replace('\\', '/'),
+                "UNC with mixed slashes" => AdminShare(@"/\localhost\", data),
+                "UNC to this machine's name" => AdminShare($@"\\{Environment.MachineName}\", data),
+                "UNC to this machine's IPv6-literal host name" => AdminShare(@"\\0--1.ipv6-literal.net\", data),
+                "UNC to an address that doesn't answer" => @"\\192.0.2.1\share\site",
+                "device path" => @"\\?\" + data,
+                "NT device path" => @"\??\" + data,
+                "/proc/self" or "/proc" or "/proc/thread-self" or "/proc/self/cwd/.." or "/dev/fd" => name,
                 _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such case")
             };
         }
@@ -324,6 +361,10 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
                 .GetRequiredService<Collabhost.Api.StaticSite.ServeRootGuard>()
                     .ResolveServedLocationAsync(app, CancellationToken.None);
         }
+
+        // A local folder through its drive's administrative share, e.g. \\localhost\C$\x for C:\x.
+        private static string AdminShare(string prefix, string localPath) =>
+            $"{prefix}{localPath[0]}${localPath[2..]}";
 
         private static string CreateFolder(string path)
         {
