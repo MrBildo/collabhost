@@ -1,0 +1,201 @@
+name: Dependency submission
+
+# Tells GitHub which NuGet versions the backend really resolves, so Dependabot
+# can match .NET advisories against them.
+#
+# GitHub reads the .csproj files by itself, but it does not read the central
+# versions in backend/Directory.Packages.props. Without this workflow it lists
+# every backend package with no version, which no advisory can match, and it
+# never sees the transitive packages at all.
+#
+# This is its own workflow, not a job in ci.yml, so a failed submission shows
+# as a red run here without turning the CI result for the commit red. It is
+# meant to go red: a submission that failed quietly would leave the alerts
+# running on an old package list with nothing to show it.
+#
+# To recover, re-run the newest run on main, never an older one. A re-run sends
+# the list for its own commit, and GitHub uses whichever list was submitted
+# last, so re-running an older run can put an older list back. If the newest
+# run is already green, there is nothing to re-run.
+
+on:
+  push:
+    branches: [main]
+  # A pull request builds the package list and checks it, but submits nothing.
+  # That way an SDK bump that changes the list's format fails before it merges.
+  pull_request:
+    branches: [main, 'release/*']
+    paths:
+      - '.github/workflows/dependency-submission.yml'
+      - 'backend/**/*.csproj'
+      - 'backend/**/*.props'
+      - 'backend/**/*.targets'
+      - 'backend/Collabhost.slnx'
+      - 'global.json'
+      - 'nuget.config'
+
+permissions: {}
+
+# GitHub keeps the newest submission, whichever commit it came from. Two quick
+# merges must therefore submit in order, or the older list could land last.
+concurrency:
+  group: dependency-submission-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Restoring and evaluating projects runs code from the packages themselves, so
+  # the job that does it holds a read-only token.
+  snapshot:
+    name: Build package list
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        working-directory: backend
+        run: dotnet restore Collabhost.slnx
+      # --no-restore makes a project with no restore result an error here,
+      # instead of one that is quietly missing from the list.
+      - name: List resolved packages
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          dotnet list Collabhost.slnx package --include-transitive --format json --no-restore \
+            > "${RUNNER_TEMP}/packages.json"
+      # Each manifest is named by its .csproj path, because a submitted manifest
+      # replaces the one GitHub read from the same file.
+      #
+      # The correlator decides which earlier submission this one replaces. Keep
+      # it fixed: under a new value the old list would stay in the graph beside
+      # the new one.
+      - name: Build snapshot
+        run: |
+          set -euo pipefail
+          jq \
+            --arg root "${GITHUB_WORKSPACE}/" \
+            --arg sha "${GITHUB_SHA}" \
+            --arg ref "${GITHUB_REF}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg repo_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --arg sdk "$(dotnet --version)" \
+            '
+            def entries($relationship):
+              map({
+                key: "\(.id)@\(.resolvedVersion)",
+                value: {
+                  package_url: "pkg:nuget/\(.id)@\(.resolvedVersion)",
+                  relationship: $relationship
+                }
+              });
+            {
+              version: 0,
+              sha: $sha,
+              ref: $ref,
+              scanned: (now | todate),
+              job: {
+                id: $run_id,
+                correlator: "backend-nuget",
+                html_url: "\($repo_url)/actions/runs/\($run_id)"
+              },
+              detector: {
+                name: "dotnet list package",
+                version: $sdk,
+                url: "https://learn.microsoft.com/dotnet/core/tools/dotnet-package-list"
+              },
+              manifests: (
+                .projects
+                | map(
+                    (.path | ltrimstr($root)) as $path
+                    | {
+                        key: $path,
+                        value: {
+                          name: $path,
+                          file: { source_location: $path },
+                          resolved: (
+                            [
+                              .frameworks[]?
+                              | ((.transitivePackages // []) | entries("indirect")),
+                                ((.topLevelPackages // []) | entries("direct"))
+                            ]
+                            | add // []
+                            | from_entries
+                          )
+                        }
+                      }
+                  )
+                | from_entries
+              )
+            }
+            ' "${RUNNER_TEMP}/packages.json" > "${RUNNER_TEMP}/snapshot.json"
+          jq -r '.manifests[] | "\(.resolved | length)\t\(.name)"' "${RUNNER_TEMP}/snapshot.json"
+      # GitHub uses the newest list it is given, so a bad one would replace a
+      # good one. This stops a list with a missing project, an empty project or
+      # a missing version. It cannot tell when a project lacks a single package.
+      - name: Check snapshot
+        run: |
+          set -euo pipefail
+          PROJECTS=$(grep -c '<Project Path=' backend/Collabhost.slnx)
+          jq -e --argjson projects "${PROJECTS}" '
+            (.manifests | length) == $projects
+            and all(.manifests[];
+              (.name | test("^backend/.+\\.csproj$"))
+              and (.resolved | length) > 0
+              and all(.resolved[]; .package_url | test("^pkg:nuget/[^@]+@[0-9][^@]*$")))
+          ' "${RUNNER_TEMP}/snapshot.json" > /dev/null || {
+            echo "::error::The package list is incomplete: expected ${PROJECTS} projects under backend/, each with resolved package versions."
+            exit 1
+          }
+      - name: Upload snapshot
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dependency-snapshot
+          path: ${{ runner.temp }}/snapshot.json
+          if-no-files-found: error
+
+  # The only job that can write, and it runs no package code and no checkout.
+  # GitHub has no narrower permission than contents: write for submissions.
+  submit:
+    name: Submit to GitHub
+    needs: snapshot
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download snapshot
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dependency-snapshot
+      # The reply carries its own result field beside the HTTP status, so the
+      # step checks both. Only SUCCESS means the graph was updated. ACCEPTED
+      # means GitHub stored the list and did not update the dependencies.
+      - name: Submit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for ATTEMPT in 1 2 3 4 5; do
+            if RESPONSE=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/dependency-graph/snapshots" --input snapshot.json); then
+              echo "${RESPONSE}"
+              RESULT=$(jq -r '.result' <<< "${RESPONSE}")
+              if [ "${RESULT}" = "SUCCESS" ]; then
+                exit 0
+              fi
+              echo "::error::GitHub did not update the dependency graph (result: ${RESULT}). Its reply is printed above."
+              exit 1
+            fi
+            echo "Attempt ${ATTEMPT} failed."
+            if [ "${ATTEMPT}" -lt 5 ]; then
+              sleep $((ATTEMPT * 15))
+            fi
+          done
+          echo "::error::The package list could not be submitted. Dependabot keeps using the last one that succeeded. To retry, re-run the newest run of this workflow on main. Re-running an older run can put an older list back."
+          exit 1

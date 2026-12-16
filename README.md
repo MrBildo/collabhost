@@ -283,7 +283,7 @@ Apps are identified by **slug** throughout (e.g. `my-api-server`), not by ULID. 
 | Frontend | React 19, TypeScript, Vite |
 | Design System | *War Machine* (custom — dark, monospace, industrial) |
 | Reverse Proxy | Caddy (managed via JSON admin API) |
-| Orchestration | .NET Aspire 13.4 (stable), OpenTelemetry |
+| Orchestration | .NET Aspire 13.6 (stable), OpenTelemetry |
 | Testing | xUnit + Shouldly (backend), Vitest (frontend) |
 | Linting | Roslyn analyzers (backend), Biome (frontend) |
 
