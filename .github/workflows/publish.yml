@@ -551,6 +551,10 @@ jobs:
           mkdir -p "${VERIFY_DIR}"
           tar -xzf "collabhost-${VER}-${RID}.tar.gz" -C "${VERIFY_DIR}"
 
+          # The tar on macOS does not check the checksum stored in the gzip data, so
+          # compare every extracted file with the staged original.
+          diff -r "archive-stage/collabhost-${VER}-${RID}" "${VERIFY_DIR}"
+
       # Contract verification: assert all eight items are present in the
       # extracted archive. Fails the leg hard if anything is missing, or if
       # nothing was extracted.
