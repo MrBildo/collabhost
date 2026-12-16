@@ -1577,23 +1577,33 @@ custom types included) that:
 
 - **is, contains, or sits inside one of Collabhost's own folders**: its data,
   settings and install folders, its crash-log and app-types folders, the
-  proxy's storage and configuration folders, and ~/.config/collabhost on
+  proxy's storage and configuration folders, and `~/.config/collabhost` on
   Linux and macOS. Links are followed first, so a link to one of these folders
   counts as the folder. The table below has the defaults for each install.
-- **isn't a full path**, such as public, . or ..\site. The proxy would
+- **isn't a full path**, such as `public`, `.` or `..\site`. The proxy would
   read it relative to its own working folder.
-- **has { or } in it.** The proxy reads braces in a folder as placeholders,
+- **has `{` or `}` in it.** The proxy reads braces in a folder as placeholders,
   which can let a visitor choose the folder it serves.
+- **is a network path** (Windows): `\\server\share\site` in any spelling,
+  forward slashes included, or a mapped drive or a link that opens a share.
+  Collabhost can't tell a share on another machine from a share of its own
+  disk, and a share of its own disk would serve its folders. Copy the site to
+  a local folder. On Linux and macOS a network mount is a local folder to
+  Collabhost and is checked like one.
+- **depends on the process that opens it**: `/proc` and `/dev/fd` on Linux
+  and macOS, and anything inside them. Collabhost checks the folder in its own
+  process and the proxy opens it in another, so through `/proc/self` the
+  proxy would serve its own view of the whole disk.
 
-Registration (the dashboard, POST /api/v1/apps, MCP egister_app) refuses
+Registration (the dashboard, `POST /api/v1/apps`, MCP `register_app`) refuses
 such a folder and says why. A site registered before this check, by an earlier
 version, isn't served: its address answers 503, the log names the site and the
 reason when Collabhost starts, and Start refuses with the same reason. Nothing
 is written to disk or to the database, so an earlier version would serve it
 again.
 
-To move a site to a folder of its own (a full path, no braces, outside the
-folders below), copy its files there, delete the app, register it again with
+To move a site to a folder of its own (a local folder with a full path, no
+braces, outside the folders below), copy its files there, delete the app, register it again with
 the new folder, and start it. A site's folder can't be changed in its
 settings, so deleting the app loses the settings you changed on it (SPA
 fallback, response headers, runtime-config values, security headers): note
@@ -1643,11 +1653,20 @@ and when you start the site. It can't see:
 - **Who can write to a site's folder.** On a system install the proxy runs as
   the service account, so anyone who can write into a site's folder can make
   the site serve what the service account can read, such as
-  /var/lib/collabhost or %ProgramData%\Collabhost. Make a site's folder
+  `/var/lib/collabhost` or `%ProgramData%\Collabhost`. Make a site's folder
   writable only by accounts you'd trust with Collabhost's data.
+- **Bind mounts** (Linux). A bind mount of one of Collabhost's folders at a
+  site's folder isn't a link, so it isn't followed. Setting one up needs root.
 - **Old copies.** Collabhost protects the folders it uses now. After you move
   or copy the proxy's storage or the data folder (§8.3), delete the old copy,
   or, if a site ever served it, treat the keys in it as exposed.
+
+A site whose folder can't be read when Collabhost checks it isn't served
+until you start it again, even after the folder comes back: a removable drive
+that isn't connected yet, or, on Linux and macOS, a network mount that isn't
+up yet when Collabhost starts. The check waits for the filesystem to answer,
+so a folder on a network mount that doesn't answer also delays every route
+update while it waits.
 
 The recommendation, when there is no other constraint, is `/srv/<slug>/` for
 the system-scope artifact tree and `~/apps/<slug>/` for user-scope — and the
