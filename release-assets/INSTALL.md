@@ -121,8 +121,8 @@ dashboard and the MCP tools. Deactivation can't be undone; if you deactivate the
 wrong user, create a new one.
 
 To replace **every** key (for example after someone else may have read the
-database, which stores keys in plain text; §8.0 says who should after upgrading
-to v1.10.0):
+database, which stores keys in plain text; §8.0 says who should after an
+upgrade, and §5.6 covers a static site that served Collabhost's own folder):
 
 1. Sign in to the dashboard with your current admin key. Open **Users** and
    choose **+ New User**. Give it a name, choose **Administrator**, and choose
@@ -1494,7 +1494,7 @@ ${COLLABHOST_DATA_PATH}/app-data/<slug>
 `<slug>` is the app's slug. On a standard system-scope install this resolves
 to `/var/lib/collabhost/data/app-data/<slug>`; on a user-scope install it
 resolves under the user data root (default
-`~/.collabhost/data/app-data/<slug>`). Because it sits **inside** the unit's
+`~/.collabhost/bin/data/app-data/<slug>`). Because it sits **inside** the unit's
 `ReadWritePaths` by construction — the same root Collabhost's own DB and
 single-file bundle dirs use — an app told to write there works under
 `ProtectSystem=strict` with **zero systemd-unit change**.
@@ -1559,6 +1559,27 @@ Two practical notes:
   `/srv/<slug>/` and `/opt/<vendor>/<app>/` work without further action;
   `~/apps/<slug>/` does not, because home directories on Linux default to
   mode 0700.
+
+**Keep static sites away from Collabhost's own folders.** A static site serves
+every file in its folder to anyone who can open the site. Don't register one at
+a folder below, or at any folder that contains one (your home folder on a
+user-scope install, for example). Collabhost does not check for this.
+
+| Install shape | Settings and data | Proxy storage (certificate authority keys) |
+|---|---|---|
+| Linux, system (`install-system.sh`) | `/etc/collabhost/`, `/var/lib/collabhost/data/` | `/var/lib/collabhost/caddy/` |
+| Linux, user (`install.sh`) | `~/.collabhost/bin/` | `~/.local/share/caddy/` |
+| macOS, user (`install.sh`) | `~/.collabhost/bin/` | `~/Library/Application Support/Caddy/` |
+| Windows, system (`install-system.ps1`) | `config\` and `data\` in `%ProgramData%\Collabhost\` | `%ProgramData%\Collabhost\caddy\` |
+| Windows, user (`install.ps1`) | `%USERPROFILE%\.collabhost\bin\` | `caddy\` in the same folder |
+| You chose other folders (`--install-path` / `-InstallPath`, `COLLABHOST_DATA_PATH`, `COLLABHOST_PROXY_STORAGE_PATH`) | the install or data folder you chose | the storage folder you chose |
+
+The settings can hold the admin key, the database in the data folder stores
+every user key in plain text, and the proxy's storage holds the private keys of
+the local certificate authority. If you have a site like this, stop it and move
+its files to a folder of their own. If anyone you don't trust could open it,
+replace what it exposed: every user key (§2.1) for settings or data, and the
+certificate authority (§9.11.4) for the proxy's storage.
 
 The recommendation, when there is no other constraint, is `/srv/<slug>/` for
 the system-scope artifact tree and `~/apps/<slug>/` for user-scope — and the
@@ -1882,6 +1903,24 @@ launchctl unload ~/Library/LaunchAgents/dev.collabhost.plist
 For a foreground launch (no service wrapper), `Ctrl-C` on the running process
 is sufficient — Collabhost's shutdown path drains its supervised children
 before exiting.
+
+**Changes in v1.10.1 to check when you upgrade.** Coming from a release before
+v1.10.0, read the v1.10.0 list below too.
+
+- **Check the folders of your static sites.** A static site whose folder is one
+  of Collabhost's own folders, or contains one, serves Collabhost's keys to
+  anyone who can open the site. That was true before v1.10.1 as well, and
+  upgrading does not change it. §5.6 lists the folders and says what to do if
+  you have such a site.
+- **The bundled proxy (Caddy 2.11.9)** answers `400` to a request whose `Host`
+  is only dots or contains a slash. On a static site with SPA fallback, a
+  trailing-slash URL to a real file (`/file.txt/`) now gets the site's
+  `index.html` instead of a redirect to the file. There is no Collabhost setting
+  for either.
+- **The `system-service` app type can't be registered.** The REST API and the
+  MCP `register_app` tool refuse it, along with any custom type whose file sets
+  `"isInternal": true`. Apps of those types that you already have keep working
+  and can be edited and deleted, but not registered again once deleted.
 
 **Changes in v1.10.0 to check when you upgrade.** Most need no step on a
 default install; each says who is affected.
@@ -2898,7 +2937,8 @@ the per-host renewals carry the trust automatically.
 #### 9.11.4 Replacing the local certificate authority
 
 Replace the certificate authority if someone else may have read its private
-key (`root.key`), for example on a shared machine. Afterwards every device that
+key (`root.key`), for example on a shared machine, or through a static site
+whose folder contained the proxy's storage (§5.6). Afterwards every device that
 trusted the old root has to trust the new one instead; until it does, browsers
 on that device warn about the dashboard and your apps.
 
@@ -3030,10 +3070,9 @@ The watcher works on local filesystems but has known gaps:
 - **Container overlay mounts** (Docker, Podman) — bind-mounts from the
   host into a container can mask the inotify events the watcher relies on.
 
-When `aspire add my-app --type custom-type` (or any other path that adds,
-edits, or removes a JSON file under the user-types directory) does not
-show up in the dashboard within a few seconds, send Collabhost a `SIGHUP`
-to force a reload:
+When you add, edit, or remove a JSON file in the user-types directory and the
+change does not show up in the dashboard within a few seconds, send Collabhost
+a `SIGHUP` to force a reload:
 
 ```sh
 # Find the running PID. systemd user-unit or system-unit:
@@ -3050,7 +3089,7 @@ Collabhost logs the reload trigger and the resulting type counts at
 
 ```
 TypeStore reload triggered by SIGHUP
-TypeStore reloaded: 5 built-in + 2 user types, 7 bindings
+TypeStore reloaded: 7 built-in + 2 user types, 53 bindings
 ```
 
 If the new type still does not appear after the SIGHUP, validation failed

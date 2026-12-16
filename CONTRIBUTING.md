@@ -78,11 +78,23 @@ aspire start
 
 This starts the API, frontend dev server, and Aspire dashboard with OpenTelemetry. The dashboard URL is printed to the console on startup.
 
-If you don't have the Aspire CLI installed, you can launch the AppHost project directly as a raw fallback (no Aspire dashboard URL print, no Aspire UI):
+If you don't have the Aspire CLI installed, run the AppHost project directly. It starts the same API, frontend dev server and Aspire dashboard, and prints the dashboard's login URL:
 
 ```bash
 dotnet run --project backend/Collabhost.AppHost
 ```
+
+**Aspire CLI on Linux and macOS: use 13.6.5.** CLI versions 13.2.0 to 13.6.4 have two High security advisories on those platforms ([GHSA-q6jf-24jf-m3cg](https://github.com/advisories/GHSA-q6jf-24jf-m3cg), [GHSA-m63f-xhvm-6mv5](https://github.com/advisories/GHSA-m63f-xhvm-6mv5)). The CLI is a tool on your machine, so nothing in this repository updates it. Check yours with `aspire --version`, and update it the way you installed it:
+
+```bash
+# Installed with the install script
+curl -sSL https://aspire.dev/install.sh | bash -s -- --version 13.6.5
+
+# Installed as a .NET tool
+dotnet tool update -g Aspire.Cli --version 13.6.5
+```
+
+Without `--version`, both install the newest CLI (17.x), which we haven't tested with this repository.
 
 ### Standalone
 
