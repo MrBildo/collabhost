@@ -16,7 +16,7 @@ name: Dependency submission
 
 on:
   push:
-    branches: [main]
+    branches: [main, chore/195-dependency-submission]
   # A pull request builds the package list and checks it, but submits nothing.
   # That way an SDK bump that changes the list's format fails before it merges.
   pull_request:
