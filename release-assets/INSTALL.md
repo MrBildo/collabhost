@@ -1603,11 +1603,11 @@ is written to disk or to the database, so an earlier version would serve it
 again.
 
 To move a site to a folder of its own (a local folder with a full path, no
-braces, outside the folders below), copy its files there, delete the app, register it again with
-the new folder, and start it. A site's folder can't be changed in its
-settings, so deleting the app loses the settings you changed on it (SPA
-fallback, response headers, runtime-config values, security headers): note
-them first. There is no setting that turns the check off.
+braces, outside the folders below), copy its files there, delete the app,
+register it again with the new folder, and start it. A site's folder can't be
+changed in its settings, so deleting the app loses the settings you changed on
+it (SPA fallback, response headers, runtime-config values, security headers):
+note them first. There is no setting that turns the check off.
 
 | Install shape | Settings and data | Proxy storage (certificate authority keys) |
 |---|---|---|
