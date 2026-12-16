@@ -523,6 +523,20 @@ jobs:
           Expand-Archive -LiteralPath "collabhost-$env:VER-$env:RID.zip" `
                          -DestinationPath $verifyDir
 
+          # Expand-Archive does not check the checksums stored in the zip, so compare
+          # every extracted file with the staged original.
+          function Get-TreeHash([string] $Root) {
+            $base = (Resolve-Path -LiteralPath $Root).Path
+            Get-ChildItem -LiteralPath $base -Recurse -File -Force | ForEach-Object {
+              "$([IO.Path]::GetRelativePath($base, $_.FullName)) $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+            }
+          }
+          $difference = Compare-Object (Get-TreeHash "archive-stage/collabhost-$env:VER-$env:RID") (Get-TreeHash $verifyDir)
+          if ($difference) {
+            $difference | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+            throw 'The extracted archive differs from the staged files.'
+          }
+
       - name: Extract archive for verification (tar.gz)
         if: matrix.ext == 'tar.gz'
         shell: bash
