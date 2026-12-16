@@ -8,11 +8,15 @@ name: Dependency submission
 # every backend package with no version, which no advisory can match, and it
 # never sees the transitive packages at all.
 #
-# This is its own workflow, not a job in ci.yml, so a submission GitHub refuses
-# shows as a red run here without turning the CI result for the commit red. It
-# is meant to go red: a submission that failed quietly would leave the alerts
-# running on an old package list with nothing to show it. The last accepted
-# list stays in force, and re-running the failed job is the fix.
+# This is its own workflow, not a job in ci.yml, so a failed submission shows
+# as a red run here without turning the CI result for the commit red. It is
+# meant to go red: a submission that failed quietly would leave the alerts
+# running on an old package list with nothing to show it.
+#
+# To recover, re-run the newest run on main, never an older one. A re-run sends
+# the list for its own commit, and GitHub uses whichever list was submitted
+# last, so re-running an older run can put an older list back. If the newest
+# run is already green, there is nothing to re-run.
 
 on:
   push:
@@ -131,8 +135,9 @@ jobs:
             }
             ' "${RUNNER_TEMP}/packages.json" > "${RUNNER_TEMP}/snapshot.json"
           jq -r '.manifests[] | "\(.resolved | length)\t\(.name)"' "${RUNNER_TEMP}/snapshot.json"
-      # GitHub uses the newest list it is given, so an incomplete one would
-      # replace a good one. It has to stop here.
+      # GitHub uses the newest list it is given, so a bad one would replace a
+      # good one. This stops a list with a missing project, an empty project or
+      # a missing version. It cannot tell when a project lacks a single package.
       - name: Check snapshot
         run: |
           set -euo pipefail
@@ -170,7 +175,8 @@ jobs:
         with:
           name: dependency-snapshot
       # The reply carries its own result field beside the HTTP status, so the
-      # step checks both.
+      # step checks both. Only SUCCESS means the graph was updated. ACCEPTED
+      # means GitHub stored the list and did not update the dependencies.
       - name: Submit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -180,10 +186,10 @@ jobs:
             if RESPONSE=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/dependency-graph/snapshots" --input snapshot.json); then
               echo "${RESPONSE}"
               RESULT=$(jq -r '.result' <<< "${RESPONSE}")
-              if [ "${RESULT}" = "SUCCESS" ] || [ "${RESULT}" = "ACCEPTED" ]; then
+              if [ "${RESULT}" = "SUCCESS" ]; then
                 exit 0
               fi
-              echo "::error::GitHub did not accept the package list (result: ${RESULT})."
+              echo "::error::GitHub did not update the dependency graph (result: ${RESULT}). Its reply is printed above."
               exit 1
             fi
             echo "Attempt ${ATTEMPT} failed."
@@ -191,5 +197,5 @@ jobs:
               sleep $((ATTEMPT * 15))
             fi
           done
-          echo "::error::The package list could not be submitted. Dependabot keeps using the last accepted one until this job is re-run."
+          echo "::error::The package list could not be submitted. Dependabot keeps using the last one that succeeded. To retry, re-run the newest run of this workflow on main. Re-running an older run can put an older list back."
           exit 1
