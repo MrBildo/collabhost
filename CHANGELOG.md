@@ -50,7 +50,7 @@ A security release. It updates the bundled proxy (Caddy 2.11.9, built with Go 1.
   - **secrets you set as a hosted app's environment variables**, such as connection strings and API keys. The database stores them in plain text: change each one where it was issued and save the new value in the app's settings. Treat the apps' own files in `data/app-data/` as read too;
   - **your DNS provider's API token and your telemetry API key**, if a file in those folders held them (an environment file such as `secrets.env` or `otel.env`, or a startup script next to the binary): revoke them with the provider and create new ones;
   - **the proxy's certificate authority** (INSTALL.md §9.11.4), if the site reached the proxy's storage, then trust the new root on your devices;
-  - **the Let's Encrypt keys**, if you set a DNS provider and the site reached the proxy's storage, which then also holds your site certificates' private keys and the key of its Let's Encrypt account. INSTALL.md §9.11.5 says how to revoke those certificates and replace both.
+  - **the Let's Encrypt keys**, if you set a DNS provider, now or before, and the site reached the proxy's storage, which then also holds your site certificates' private keys and the key of its Let's Encrypt account. INSTALL.md §9.11.5 says how to revoke those certificates and replace both.
 
 ### For contributors
 

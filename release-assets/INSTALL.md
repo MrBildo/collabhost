@@ -1143,9 +1143,9 @@ the machine; §8.0 says who should replace keys. If you do:
    (connection strings, API keys): the database stores those in plain text
    too. Change each one where it was issued, then save the new value in the
    app's settings.
-4. **If you use Let's Encrypt** (`Proxy:DnsProvider` set), `caddy\` also held
-   your site certificates' private keys and the key of the proxy's Let's
-   Encrypt account; replace them as described in §9.11.5.
+4. **If you use or used Let's Encrypt** (`Proxy:DnsProvider` set), `caddy\`
+   also held your site certificates' private keys and the key of the proxy's
+   Let's Encrypt account; replace them as described in §9.11.5.
 
 **Uninstall:**
 
@@ -1604,8 +1604,8 @@ treat every file in those folders as read, and replace each secret they held:
   with the provider and create new ones.
 - **The local certificate authority** (§9.11.4), if the site reached the
   proxy's storage.
-- **The Let's Encrypt keys** (§9.11.5), if you set `Proxy:DnsProvider` and the
-  site reached the proxy's storage.
+- **The Let's Encrypt keys** (§9.11.5), if you set `Proxy:DnsProvider`, now or
+  before, and the site reached the proxy's storage.
 
 The recommendation, when there is no other constraint, is `/srv/<slug>/` for
 the system-scope artifact tree and `~/apps/<slug>/` for user-scope — and the
@@ -3100,9 +3100,11 @@ step 1):
 <storage folder>/acme/acme-v02.api.letsencrypt.org-directory/users/default/default.key    the account key
 ```
 
-Replace them if someone else may have read them, for example through a static
-site whose folder contained the proxy's storage (§5.6). Nothing changes on
-your devices afterwards: they already trust Let's Encrypt.
+They stay there after you unset `Proxy:DnsProvider`, so look for those two
+folders rather than at the setting. Replace them if someone else may have
+read them, for example through a static site whose folder contained the
+proxy's storage (§5.6). Nothing changes on your devices afterwards: they
+already trust Let's Encrypt.
 
 1. **Replace the DNS provider's API token first** if it may have been read
    too: revoke it at the provider, create a new one, and put it where the old
@@ -3113,8 +3115,11 @@ your devices afterwards: they already trust Let's Encrypt.
    Collabhost and its proxy have no command for this; Certbot, the client
    Let's Encrypt recommends, does it with the certificate file and its key. It
    signs the request with that key, so it needs no Let's Encrypt account and
-   can run on any machine that has the two files (on Windows, only from an
-   elevated shell). Once per host folder:
+   can run on any machine that has the two files. Certbot no longer supports
+   Windows: on a Windows install, copy the two files into WSL or to a Linux
+   machine (from an elevated PowerShell on a system install), install Certbot
+   there as https://certbot.eff.org/instructions says, and give it the
+   copies' paths. Once per host folder:
 
    ```sh
    sudo certbot revoke --non-interactive --no-delete-after-revoke --reason keyCompromise \
@@ -3135,7 +3140,8 @@ your devices afterwards: they already trust Let's Encrypt.
 
 5. **Start Collabhost.** The proxy registers a new Let's Encrypt account and
    gets a new certificate, with a new key, for each host. Start any app that
-   doesn't start on its own.
+   doesn't start on its own. If you no longer use Let's Encrypt, it does
+   neither; skip step 6.
 
 The commands for steps 3 to 5:
 
@@ -3171,10 +3177,12 @@ Start-Service CollabhostUser                                   # or start collab
 7. **Watch for certificates you didn't ask for.** Let's Encrypt lets an
    account reuse a proof that it controls a host name for up to 30 days, so
    whoever has the old account key may be able to get certificates for your
-   host names until then, without your DNS token. Search for your domain in a
-   certificate transparency log such as https://crt.sh during that time. If a
-   certificate appears that your proxy didn't get, revoke it as Let's Encrypt's
-   guide describes under "Using a different authorized account".
+   host names until then, without your DNS token, and to revoke the ones your
+   proxy has. Search for your domain in a certificate transparency log such
+   as https://crt.sh during that time. If a certificate appears that your
+   proxy didn't get, revoke it as Let's Encrypt's guide describes under
+   "Using a different authorized account" (with Certbot, run where step 2 ran
+   it).
 
 ### 9.12 User-type changes are not picked up (Linux)
 
