@@ -290,6 +290,7 @@ public sealed class ServeRootEnforcementTests
         }
         finally
         {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             scratch.Delete();
         }
     }

@@ -10,6 +10,7 @@ using Collabhost.Api.Supervisor;
 using Collabhost.Api.Supervisor.Containment;
 
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -221,6 +222,10 @@ public sealed class StaticSiteGuardHost : IAsyncDisposable
         Client.Dispose();
 
         await _factory.DisposeAsync();
+
+        // The host's pooled SQLite connection keeps the database file open after the host is
+        // gone, which makes the scratch folder undeletable on Windows.
+        SqliteConnection.ClearAllPools();
 
         if (_ownsScratch)
         {

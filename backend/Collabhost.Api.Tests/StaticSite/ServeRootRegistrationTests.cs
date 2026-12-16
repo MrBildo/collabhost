@@ -242,6 +242,8 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
         {
             await Guard.DisposeAsync();
 
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
             _scratch.Delete();
         }
 
