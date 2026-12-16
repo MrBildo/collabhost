@@ -111,7 +111,7 @@ if [[ "${EXEC}" -eq 1 ]]; then
     exit 1
   fi
 
-  # The line looks like: --- Invoked apphost [version: 10.0.13 @Commit: <sha>] main = {
+  # The line looks like: --- Invoked apphost [version: 10.0.16 @Commit: <sha>] main = {
   FOUND="$(tr -d '\r' < "${TRACE_FILE}" \
     | sed -n 's/.*Invoked apphost \[version: \([0-9][0-9.]*\).*/\1/p' \
     | sort -u)"

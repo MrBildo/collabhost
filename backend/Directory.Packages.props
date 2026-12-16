@@ -25,16 +25,16 @@
        Microsoft.Extensions.Configuration.Binder floored Configuration above the
        pinned patch; moving the whole family together avoids that skew).
        The patch matches the runtime the SDK in global.json bundles into the
-       self-contained release, so move these together with the SDK pin. 10.0.13
-       also brings Microsoft.Data.Sqlite onto SQLitePCLRaw 2.1.13 (SQLite 3.53,
+       self-contained release, so move these together with the SDK pin. 10.0.16
+       brings Microsoft.Data.Sqlite onto SQLitePCLRaw 2.1.14 (SQLite 3.54,
        outside CVE-2025-6965's affected range) and Microsoft.AspNetCore.OpenApi
-       onto Microsoft.OpenApi 2.12 (outside CVE-2026-49451's). -->
+       onto Microsoft.OpenApi 2.13 (outside CVE-2026-49451's). -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.2.0" />
     <PackageVersion Include="Ulid" Version="1.4.1" />
   </ItemGroup>
@@ -97,8 +97,8 @@
        it targets v2 only (no v3 package); v3 has built-in skipping
        (Assert.SkipWhen/SkipUnless + Xunit.Sdk.SkipException). -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.5.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
