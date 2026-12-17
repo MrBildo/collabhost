@@ -1591,9 +1591,12 @@ custom types included) that:
   a local folder. On Linux and macOS a network mount is a local folder to
   Collabhost and is checked like one.
 - **depends on the process that opens it**: `/proc` and `/dev/fd` on Linux
-  and macOS, and anything inside them. Collabhost checks the folder in its own
-  process and the proxy opens it in another, so through `/proc/self` the
-  proxy would serve its own view of the whole disk.
+  and macOS, anything inside them, and any path that leads through them,
+  such as `/proc/self/cwd/site`, a link to `/proc/self`, or `/dev/stdin`.
+  Collabhost checks the folder in its own process and the proxy opens it in
+  another, so through `/proc/self` the proxy would serve its own view of the
+  whole disk, or its own working folder in place of the one Collabhost
+  checked.
 
 Registration (the dashboard, `POST /api/v1/apps`, MCP `register_app`) refuses
 such a folder and says why. A site registered before this check, by an earlier
