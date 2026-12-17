@@ -35,10 +35,14 @@ public sealed class StartAppOperation
     ProxyManager proxy,
     ProbeService probeService,
     RuntimeConfigFileWriter runtimeConfigFileWriter,
+    ServeRootGuard serveRootGuard,
     ICurrentUser currentUser,
     ActivityEventStore activityEventStore
 ) : Operation<StartAppCommand, AppActionOutcome>(currentUser, activityEventStore)
 {
+    private readonly ServeRootGuard _serveRootGuard = serveRootGuard
+        ?? throw new ArgumentNullException(nameof(serveRootGuard));
+
     private readonly AppStore _store = store
         ?? throw new ArgumentNullException(nameof(store));
 
@@ -76,6 +80,22 @@ public sealed class StartAppOperation
         // Routing-only apps (e.g. static sites): enable route instead of starting a process.
         if (!hasProcess && hasRouting)
         {
+            // A site whose folder the static-site folder guard refuses is not served. Checked
+            // first, before the runtime-config render, so a refused Start writes nothing for a
+            // site that won't serve and a render failure can't skip the refusal. A route still
+            // enabled (routes are enabled by default) is disabled and synced now, or it would
+            // keep serving until the next sync. The persisted StoppedByOperator flag is left as
+            // it was. This is also where a refusal clears: Start runs the guard every time.
+            var verdict = await _serveRootGuard.CheckAppAsync(app, ct);
+
+            if (verdict is { IsAccepted: false })
+            {
+                _proxy.DisableRoute(app.Slug);
+                _proxy.RequestSync();
+
+                return OperationResult<AppActionOutcome>.Conflict(verdict.Message!);
+            }
+
             // Render runtime-config-file BEFORE enabling the route (Card #336). Ordering matters:
             // if we enabled the route first, Caddy could serve a stale on-disk value for an
             // arbitrary window before the writer landed the new file -- the cutover bug (#236) #336

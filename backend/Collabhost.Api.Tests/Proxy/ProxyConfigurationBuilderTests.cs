@@ -5,6 +5,7 @@ using Collabhost.Api.Platform;
 using Collabhost.Api.Portal;
 using Collabhost.Api.Proxy;
 using Collabhost.Api.Registry;
+using Collabhost.Api.StaticSite;
 
 using Shouldly;
 
@@ -124,7 +125,7 @@ public class ProxyConfigurationBuilderTests
     {
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -153,7 +154,7 @@ public class ProxyConfigurationBuilderTests
     {
         var routes = new List<RouteEntry>
         {
-            new("spa", DefaultDomain("spa"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: "/srv/spa", Enabled: true)
+            new("spa", DefaultDomain("spa"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: new ServeRoot("/srv/spa"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -199,7 +200,7 @@ public class ProxyConfigurationBuilderTests
         var routes = new List<RouteEntry>
         {
             new("app-a", DefaultDomain("app-a"), ServeMode.ReverseProxy, Port: 3000, SpaFallback: false, ArtifactDirectory: null, Enabled: true),
-            new("app-b", DefaultDomain("app-b"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/b", Enabled: true)
+            new("app-b", DefaultDomain("app-b"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/b"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -286,7 +287,7 @@ public class ProxyConfigurationBuilderTests
         {
             new("alpha", DefaultDomain("alpha"), ServeMode.ReverseProxy, Port: 3000, SpaFallback: false, ArtifactDirectory: null, Enabled: true),
             new("bravo", DefaultDomain("bravo"), ServeMode.ReverseProxy, Port: 3001, SpaFallback: false, ArtifactDirectory: null, Enabled: true),
-            new("charlie", DefaultDomain("charlie"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: "/srv/c", Enabled: true)
+            new("charlie", DefaultDomain("charlie"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: new ServeRoot("/srv/c"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -305,7 +306,7 @@ public class ProxyConfigurationBuilderTests
     {
         var routes = new List<RouteEntry>
         {
-            new("static-site", DefaultDomain("static-site"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: "/srv/site", Enabled: false)
+            new("static-site", DefaultDomain("static-site"), ServeMode.FileServer, Port: null, SpaFallback: true, ArtifactDirectory: new ServeRoot("/srv/site"), Enabled: false)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -328,7 +329,7 @@ public class ProxyConfigurationBuilderTests
         // the invariant that keeps every existing file-server route untouched.
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, ResponseHeaders: null)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, ResponseHeaders: null)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -343,7 +344,7 @@ public class ProxyConfigurationBuilderTests
     {
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal))
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal))
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -364,7 +365,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -404,7 +405,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: true,
-                ArtifactDirectory: "/srv/spa",
+                ArtifactDirectory: new ServeRoot("/srv/spa"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -440,7 +441,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -473,7 +474,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -508,7 +509,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -544,7 +545,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -720,7 +721,7 @@ public class ProxyConfigurationBuilderTests
     {
         var routes = new List<RouteEntry>
         {
-            new("docs", "docs.example.com", ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true)
+            new("docs", "docs.example.com", ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -1161,7 +1162,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -1222,7 +1223,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 ResponseHeaders: new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -1256,7 +1257,7 @@ public class ProxyConfigurationBuilderTests
         // pre-#308 + pre-#309 minimal file-server subroute (vars + file_server).
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, ResponseHeaders: null, SecurityHeaders: null)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, ResponseHeaders: null, SecurityHeaders: null)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -1281,7 +1282,7 @@ public class ProxyConfigurationBuilderTests
 
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, ResponseHeaders: null, SecurityHeaders: spec)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, ResponseHeaders: null, SecurityHeaders: spec)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -1564,7 +1565,7 @@ public class ProxyConfigurationBuilderTests
         // Card #360.
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -1614,7 +1615,7 @@ public class ProxyConfigurationBuilderTests
         // file_server, count 2). No overlay branch emitted.
         var routes = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true)
         };
 
         var config = ProxyConfigurationBuilder.Build(routes, _defaultSettings, _defaultHosting, _defaultPortal);
@@ -1632,12 +1633,12 @@ public class ProxyConfigurationBuilderTests
         // versa) must not emit a malformed overlay. Both-or-nothing.
         var pathOnly = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, RuntimeConfigFilePath: "/config.json", RuntimeConfigWritableRoot: null)
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, RuntimeConfigFilePath: "/config.json", RuntimeConfigWritableRoot: null)
         };
 
         var rootOnly = new List<RouteEntry>
         {
-            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: "/srv/docs", Enabled: true, RuntimeConfigFilePath: null, RuntimeConfigWritableRoot: "/var/lib/collabhost/data/app-data/docs")
+            new("docs", DefaultDomain("docs"), ServeMode.FileServer, Port: null, SpaFallback: false, ArtifactDirectory: new ServeRoot("/srv/docs"), Enabled: true, RuntimeConfigFilePath: null, RuntimeConfigWritableRoot: "/var/lib/collabhost/data/app-data/docs")
         };
 
         foreach (var routes in new[] { pathOnly, rootOnly })
@@ -1661,7 +1662,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: false,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 RuntimeConfigFilePath: "/config.json",
                 RuntimeConfigWritableRoot: "/var/lib/collabhost/data/app-data/portal"
@@ -1717,7 +1718,7 @@ public class ProxyConfigurationBuilderTests
                 ServeMode.FileServer,
                 Port: null,
                 SpaFallback: true,
-                ArtifactDirectory: "/srv/portal",
+                ArtifactDirectory: new ServeRoot("/srv/portal"),
                 Enabled: true,
                 RuntimeConfigFilePath: "/config.json",
                 RuntimeConfigWritableRoot: "/var/lib/collabhost/data/app-data/portal"

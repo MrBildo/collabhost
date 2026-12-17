@@ -213,6 +213,7 @@ public sealed class ReloadProxyOperationTests : IDisposable
             _activityEventStore,
             new RuntimeConfigFileWriter(capabilityStore, pathResolver, NullLogger<RuntimeConfigFileWriter>.Instance),
             pathResolver,
+            TestServeRootGuard.Create(appStore, capabilityStore, typeStore, supervisor),
             TimeProvider.System,
             NullLogger<ProxyManager>.Instance
         );

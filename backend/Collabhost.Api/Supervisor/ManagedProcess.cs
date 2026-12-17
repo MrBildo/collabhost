@@ -45,6 +45,24 @@ public class ManagedProcess(Ulid appId, string appSlug, string displayName) : ID
 
     public string DisplayName { get; } = displayName;
 
+    // The folder and environment this process was started with, or null for a record that
+    // never launched (a parked error). Written once, by the start path, before the record is
+    // registered; never changed after, so it reads safely without the lock. Kept after the
+    // process exits, because what it wrote (the proxy's keys) stays on disk.
+    public LaunchRecord? Launch { get; private set; }
+
+    public void RecordLaunch(LaunchRecord launch)
+    {
+        ArgumentNullException.ThrowIfNull(launch);
+
+        if (Launch is not null)
+        {
+            throw new InvalidOperationException("A process's launch is recorded once.");
+        }
+
+        Launch = launch;
+    }
+
     public ProcessState State
     {
         get

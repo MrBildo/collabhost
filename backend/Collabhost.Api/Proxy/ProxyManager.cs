@@ -30,6 +30,7 @@ public class ProxyManager
     ActivityEventStore activityEventStore,
     RuntimeConfigFileWriter runtimeConfigFileWriter,
     AppDataPathResolver dataPathResolver,
+    ServeRootGuard serveRootGuard,
     TimeProvider timeProvider,
     ILogger<ProxyManager> logger
 ) : IHostedService, IDisposable
@@ -69,6 +70,9 @@ public class ProxyManager
 
     private readonly AppDataPathResolver _dataPathResolver = dataPathResolver
         ?? throw new ArgumentNullException(nameof(dataPathResolver));
+
+    private readonly ServeRootGuard _serveRootGuard = serveRootGuard
+        ?? throw new ArgumentNullException(nameof(serveRootGuard));
 
     // Injected so the post-launch admin-API probe loop runs on virtual time under test.
     // Production wires TimeProvider.System; tests wire FakeTimeProvider so the deadline,
@@ -115,6 +119,7 @@ public class ProxyManager
     private CancellationTokenSource? _shutdownCancellation;
     private string? _proxyAppSlug;
     private bool _disposed;
+    private int _stopped;
 
     public ProxyState CurrentState => (ProxyState)Volatile.Read(ref _currentState);
 
@@ -204,6 +209,10 @@ public class ProxyManager
         // Process-based apps are handled by ProcessSupervisor; routing-only apps need route enabling here.
         await EnableAutoStartRoutesAsync(cancellationToken);
 
+        // Judge every file-server site's folder before anything is served. After hydration and
+        // auto-start, not before: auto-start enables routes, and would re-enable one refused here.
+        await RefuseUnsafeServeRootsAsync(cancellationToken);
+
         // Check if the proxy process is already running (auto-started before we subscribed).
         // Run the probe the same way we would on a Running-event transition so that
         // CurrentState converges correctly even when the process beat us to startup.
@@ -221,6 +230,15 @@ public class ProxyManager
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // Runs once. A host can be stopped twice, the second time after it was disposed: under
+        // WebApplicationFactory the factory stops the host while Program's RunAsync, woken by
+        // the same stop, stops it again and then disposes it. A second pass would cancel a token
+        // source that Dispose has already released.
+        if (Interlocked.Exchange(ref _stopped, 1) == 1)
+        {
+            return;
+        }
+
         _subscription?.Dispose();
         _subscription = null;
 
@@ -606,6 +624,10 @@ public class ProxyManager
     {
         var apps = await _appStore.ListAsync(ct);
 
+        // One set of protected folders for the whole sync, worked out now: the proxy's storage
+        // may have moved since the last sync, through its settings or a restart.
+        var serveRootCheck = await _serveRootGuard.BeginAsync(ct);
+
         var result = new List<RouteEntry>();
 
         foreach (var app in apps)
@@ -678,10 +700,12 @@ public class ProxyManager
                 }
             }
 
-            string? artifactDirectory = null;
+            ServeRoot? serveRoot = null;
             IReadOnlyDictionary<string, string>? responseHeaders = null;
             string? runtimeConfigFilePath = null;
             string? runtimeConfigWritableRoot = null;
+
+            var enabled = IsRouteEnabled(app.Slug);
 
             if (routingConfiguration.ServeMode == ServeMode.FileServer)
             {
@@ -692,7 +716,7 @@ public class ProxyManager
                     ct
                 );
 
-                artifactDirectory = artifactConfiguration?.Location;
+                var artifactDirectory = artifactConfiguration?.Location;
 
                 if (string.IsNullOrWhiteSpace(artifactDirectory))
                 {
@@ -703,6 +727,29 @@ public class ProxyManager
                     );
 
                     continue;
+                }
+
+                // The enforcement: no folder reaches the proxy without passing the guard here,
+                // whatever wrote it (a row from before the rule, an app type's default, a folder
+                // that became a link). A refused site gets the 503 route and its route is
+                // disabled, so a refusal is route state like a Stop. It sticks: this path never
+                // re-enables a route, because route state is one bit per site and Stop writes
+                // the same bit, so a re-enabling sync couldn't tell a refused site from one the
+                // operator stopped. It clears at Start, which runs the guard again, or when
+                // Collabhost restarts. A disabled route isn't checked: it serves nothing.
+                if (enabled)
+                {
+                    var verdict = serveRootCheck.Check(artifactDirectory);
+
+                    if (verdict.IsAccepted)
+                    {
+                        serveRoot = verdict.Root;
+                    }
+                    else
+                    {
+                        RefuseServeRoot(app.Slug, verdict);
+                        enabled = false;
+                    }
                 }
 
                 responseHeaders = routingConfiguration.ResponseHeaders.Count > 0
@@ -752,8 +799,6 @@ public class ProxyManager
                 );
             }
 
-            var enabled = IsRouteEnabled(app.Slug);
-
             // Resolve the operator-configurable DomainPattern at the boundary so the builder
             // consumes a pre-resolved hostname rather than recomputing. Closes the half-wired
             // bug where DomainPattern surfaced in the routes table but was ignored by the
@@ -774,7 +819,7 @@ public class ProxyManager
                     routingConfiguration.ServeMode,
                     port,
                     routingConfiguration.SpaFallback,
-                    artifactDirectory,
+                    serveRoot,
                     enabled,
                     responseHeaders,
                     securityHeaders,
@@ -832,6 +877,48 @@ public class ProxyManager
                 );
             }
         }
+    }
+
+    // Boot pass: every enabled file-server site whose folder the guard refuses goes to 503 before
+    // the first sync, with a warning naming the site and the reason. Nothing is persisted: route
+    // state isn't, and StoppedByOperator isn't written, so a downgrade serves the site again.
+    // Route generation would refuse the same sites at the first sync; this pass makes the refusal
+    // visible from boot to everything that reads route state (status, the dashboard, the overlay
+    // orphan check that runs once at ApplicationStarted).
+    private async Task RefuseUnsafeServeRootsAsync(CancellationToken ct)
+    {
+        var apps = await _appStore.ListAsync(ct);
+        var check = await _serveRootGuard.BeginAsync(ct);
+
+        foreach (var app in apps)
+        {
+            if (!IsRouteEnabled(app.Slug))
+            {
+                continue;
+            }
+
+            var verdict = await _serveRootGuard.CheckAppAsync(app, check, ct);
+
+            if (verdict is { IsAccepted: false })
+            {
+                RefuseServeRoot(app.Slug, verdict);
+            }
+        }
+    }
+
+    // A refused folder: the route goes to 503 (disabled, in memory only) and the operator is told
+    // the site, the reason and what to do.
+    private void RefuseServeRoot(string slug, ServeRootVerdict verdict)
+    {
+        DisableRoute(slug);
+
+        _logger.LogWarning
+        (
+            "Static site '{Slug}' is not being served ({Reason}): {Message} Fix the cause, then start the site again.",
+            slug,
+            verdict.Reason,
+            verdict.Message
+        );
     }
 
     private async Task EnableAutoStartRoutesAsync(CancellationToken ct)

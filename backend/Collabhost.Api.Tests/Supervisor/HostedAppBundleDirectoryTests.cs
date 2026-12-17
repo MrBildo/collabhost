@@ -192,7 +192,7 @@ public class HostedAppBundleDirectoryTests
             overrideKeys,
             [],
             "some-app",
-            NullLogger<ProcessSupervisor>.Instance
+            []
         );
 
         merged["DOTNET_BUNDLE_EXTRACT_BASE_DIR"].ShouldBe(operatorValue);

@@ -465,41 +465,32 @@ public class ProcessSupervisor
         var app = await _appStore.GetByIdAsync(appId, ct)
             ?? throw new InvalidOperationException("App not found.");
 
-        var hasProcess = _typeStore.HasBinding(app.AppTypeSlug, "process");
+        // Everything up to the spawn that has no side effect is the launch plan, built by the
+        // same function the static-site folder guard calls for the proxy. Building every launch
+        // from it is what keeps the two in step: while the plan fails, the app can't start.
+        LaunchPlan plan;
 
-        if (!hasProcess)
+        try
         {
-            throw new InvalidOperationException("This app type does not have a process capability.");
+            plan = await PlanLaunchAsync(app, ct);
+        }
+        catch (LaunchPlanException ex)
+        {
+            if (ex.ParkMessage is not null)
+            {
+                ParkErrorProcess(appId, app, ex.ParkMessage);
+            }
+
+            throw new InvalidOperationException(ex.Message, ex);
         }
 
-        var processConfiguration = await _capabilityStore.ResolveAsync<ProcessConfiguration>
-        (
-            "process", app, ct
-        ) ?? throw new InvalidOperationException("Process capability configuration could not be resolved.");
-
-        var artifactConfiguration = await _capabilityStore.ResolveAsync<ArtifactConfiguration>
-        (
-            "artifact", app, ct
-        );
-
-        if (artifactConfiguration is null || string.IsNullOrWhiteSpace(artifactConfiguration.Location))
+        foreach (var warning in plan.Warnings)
         {
-            ParkErrorProcess(appId, app, "Cannot start app: artifact location is not configured.");
-            throw new InvalidOperationException("Cannot start app: artifact location is not configured. Set the artifact capability's location field.");
+            _logger.LogWarning("{Warning}", warning);
         }
 
-        if (!Directory.Exists(artifactConfiguration.Location))
-        {
-            var errorMessage = $"Cannot start app: artifact location '{artifactConfiguration.Location}' does not exist on disk.";
-            ParkErrorProcess(appId, app, errorMessage);
-            throw new InvalidOperationException(errorMessage);
-        }
-
-        var effectiveWorkingDirectory = !string.IsNullOrWhiteSpace(processConfiguration.WorkingDirectory)
-            ? Path.Combine(artifactConfiguration.Location, processConfiguration.WorkingDirectory)
-            : artifactConfiguration.Location;
-
-        var discoveredProcess = DiscoveryStrategyExecutor.Discover(processConfiguration, effectiveWorkingDirectory);
+        var processConfiguration = plan.ProcessConfiguration;
+        var discoveredProcess = plan.DiscoveredProcess;
 
         // Allow subsystems to augment process arguments at start time.
         // This is how the proxy subsystem injects the dynamic admin port into Caddy's arguments.
@@ -515,49 +506,13 @@ public class ProcessSupervisor
             discoveredProcess = discoveredProcess with { Arguments = augmentedArguments };
         }
 
-        var environmentConfiguration = await _capabilityStore.ResolveAsync<EnvironmentConfiguration>
-        (
-            "environment-defaults", app, ct
-        );
-
-        var operatorOverrideKeys = await GetEnvironmentOverrideKeysAsync(app.Id, ct);
-
-        var capabilityVariables = environmentConfiguration?.Variables;
-
-        // Provision a sandbox-writable single-file bundle-extraction dir for
-        // hosted dotnet-apps that actually self-extract. Injected into the
-        // capability-variables tier (not as an IProcessEnvironmentProvider) and
-        // gated on the operator not having pinned the variable -- so an
-        // explicit operator override wins silently, while the platform default
-        // is always present otherwise. The self-extraction discriminator keeps
-        // the dir from being fabricated for non-single-file publishes that do
-        // no extraction at all. (#313 / #322 decision 3.)
-        var isDotnetApp = string.Equals
-        (
-            app.AppTypeSlug,
-            HostedDotnetBundleEnvironment.DotnetAppTypeSlug,
-            StringComparison.Ordinal
-        );
-
-        var artifactSelfExtracts = isDotnetApp
-            && HostedDotnetBundleEnvironment.ArtifactSelfExtracts(artifactConfiguration.Location);
-
-        if (HostedDotnetBundleEnvironment.ShouldProvision(app.AppTypeSlug, operatorOverrideKeys, artifactSelfExtracts, out _))
+        // The plan named the bundle-extraction folder; creating it is the start path's side effect.
+        if (plan.BundleDirectory is not null)
         {
-            var bundleDirectory = _hostedAppBundleDirectory.EnsureFor(app.Slug);
-
-            capabilityVariables ??= new Dictionary<string, string>(StringComparer.Ordinal);
-            capabilityVariables[HostedDotnetBundleEnvironment.BundleExtractBaseDirVariable] = bundleDirectory;
+            _hostedAppBundleDirectory.EnsureFor(app.Slug);
         }
 
-        var environmentVariables = MergeEnvironmentVariables
-        (
-            capabilityVariables,
-            operatorOverrideKeys,
-            _environmentProviders,
-            app.Slug,
-            _logger
-        );
+        var environmentVariables = new Dictionary<string, string>(plan.EnvironmentVariables, StringComparer.Ordinal);
 
         var managed = new ManagedProcess(app.Id, app.Slug, app.DisplayName);
 
@@ -647,6 +602,18 @@ public class ProcessSupervisor
             discoveredProcess.WorkingDirectory,
             environmentVariables,
             (line, stream) => GetOrCreateLogBuffer(app.Id).Add(new LogEntry(DateTime.UtcNow, stream, line, LogLevelParser.ParseLevel(line)))
+        );
+
+        // Recorded before the spawn and before the record is registered, and never changed after:
+        // the folder guard reads it without the per-app lock to know where the running proxy
+        // keeps its keys.
+        managed.RecordLaunch
+        (
+            new LaunchRecord
+            (
+                discoveredProcess.WorkingDirectory,
+                ChildProcessEnvironment.Build(environmentVariables)
+            )
         );
 
         var handle = _runner.Start(startConfiguration);
@@ -1364,6 +1331,117 @@ public class ProcessSupervisor
         GC.SuppressFinalize(this);
     }
 
+    // Builds what the app's process would be launched with under its current settings, without
+    // side effects: it parks nothing, disposes nothing, reserves no port, creates no folder,
+    // writes no file and logs nothing (warnings come back on the plan). The start path builds
+    // every launch from it, and the static-site folder guard calls it for the proxy on every
+    // route check, so anything added here runs on every check too. Keep it pure: the guard's
+    // view of the running proxy lives on the proxy's ManagedProcess, and a park from here would
+    // dispose it.
+    internal async Task<LaunchPlan> PlanLaunchAsync(App app, CancellationToken ct)
+    {
+        if (!_typeStore.HasBinding(app.AppTypeSlug, "process"))
+        {
+            throw new LaunchPlanException("This app type does not have a process capability.");
+        }
+
+        var processConfiguration = await _capabilityStore.ResolveAsync<ProcessConfiguration>
+        (
+            "process", app, ct
+        ) ?? throw new LaunchPlanException("Process capability configuration could not be resolved.");
+
+        var artifactConfiguration = await _capabilityStore.ResolveAsync<ArtifactConfiguration>
+        (
+            "artifact", app, ct
+        );
+
+        if (artifactConfiguration is null || string.IsNullOrWhiteSpace(artifactConfiguration.Location))
+        {
+            throw new LaunchPlanException
+            (
+                "Cannot start app: artifact location is not configured. Set the artifact capability's location field.",
+                "Cannot start app: artifact location is not configured."
+            );
+        }
+
+        if (!Directory.Exists(artifactConfiguration.Location))
+        {
+            var errorMessage = $"Cannot start app: artifact location '{artifactConfiguration.Location}' does not exist on disk.";
+
+            throw new LaunchPlanException(errorMessage, errorMessage);
+        }
+
+        var effectiveWorkingDirectory = !string.IsNullOrWhiteSpace(processConfiguration.WorkingDirectory)
+            ? Path.Combine(artifactConfiguration.Location, processConfiguration.WorkingDirectory)
+            : artifactConfiguration.Location;
+
+        var discoveredProcess = DiscoveryStrategyExecutor.Discover(processConfiguration, effectiveWorkingDirectory);
+
+        var environmentConfiguration = await _capabilityStore.ResolveAsync<EnvironmentConfiguration>
+        (
+            "environment-defaults", app, ct
+        );
+
+        var operatorOverrideKeys = await GetEnvironmentOverrideKeysAsync(app.Id, ct);
+
+        // A copy, so adding the bundle variable below never writes into the resolved
+        // capability configuration.
+        var capabilityVariables = environmentConfiguration?.Variables is { } configured
+            ? new Dictionary<string, string>(configured, StringComparer.Ordinal)
+            : null;
+
+        // Provision a sandbox-writable single-file bundle-extraction dir for
+        // hosted dotnet-apps that actually self-extract. Injected into the
+        // capability-variables tier (not as an IProcessEnvironmentProvider) and
+        // gated on the operator not having pinned the variable -- so an
+        // explicit operator override wins silently, while the platform default
+        // is always present otherwise. The self-extraction discriminator keeps
+        // the dir from being fabricated for non-single-file publishes that do
+        // no extraction at all. The plan names the folder; the start path
+        // creates it.
+        var isDotnetApp = string.Equals
+        (
+            app.AppTypeSlug,
+            HostedDotnetBundleEnvironment.DotnetAppTypeSlug,
+            StringComparison.Ordinal
+        );
+
+        var artifactSelfExtracts = isDotnetApp
+            && HostedDotnetBundleEnvironment.ArtifactSelfExtracts(artifactConfiguration.Location);
+
+        string? bundleDirectory = null;
+
+        if (HostedDotnetBundleEnvironment.ShouldProvision(app.AppTypeSlug, operatorOverrideKeys, artifactSelfExtracts, out _))
+        {
+            bundleDirectory = _hostedAppBundleDirectory.ResolveFor(app.Slug);
+
+            capabilityVariables ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            capabilityVariables[HostedDotnetBundleEnvironment.BundleExtractBaseDirVariable] = bundleDirectory;
+        }
+
+        var warnings = new List<string>();
+
+        var environmentVariables = MergeEnvironmentVariables
+        (
+            capabilityVariables,
+            operatorOverrideKeys,
+            _environmentProviders,
+            app.Slug,
+            warnings
+        );
+
+        return new LaunchPlan
+        (
+            app,
+            processConfiguration,
+            artifactConfiguration,
+            discoveredProcess,
+            environmentVariables,
+            bundleDirectory,
+            warnings
+        );
+    }
+
     // Parks an app in a non-running terminal state with an operator-facing reason
     // in its log buffer, without ever launching a process. Used for start-time
     // preconditions that fail before spawn (missing artifact, pinned-port
@@ -1452,18 +1530,20 @@ public class ProcessSupervisor
     // config); environment providers then contribute and win on key conflict.
     //
     // When a provider's contribution overrides a key the operator explicitly set
-    // via the dashboard with a different value, emit one warning per shadowed
-    // key per spawn. This catches the dual-path-different-values foot-gun: an
+    // via the dashboard with a different value, add one warning per shadowed
+    // key. This catches the dual-path-different-values foot-gun: an
     // operator updates the dashboard but forgets to remove a systemd drop-in
     // (or shell wrapper) that injects the same env var into the host process.
-    // (Card #253; recon source: card #215 Q3.)
+    // Warnings, the providers' own included, go into the given list rather than
+    // a logger: the launch plan that calls this also runs on every proxy route
+    // check, and the start path logs them once per spawn.
     internal static Dictionary<string, string> MergeEnvironmentVariables
     (
         IDictionary<string, string>? capabilityVariables,
         FrozenSet<string> operatorOverrideKeys,
         IReadOnlyList<IProcessEnvironmentProvider> providers,
         string appSlug,
-        ILogger logger
+        List<string> warnings
     )
     {
         var environmentVariables = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1484,19 +1564,19 @@ public class ProcessSupervisor
         // truth for any key it contributes.
         foreach (var provider in providers)
         {
-            var contributions = provider.ContributeEnvironment(appSlug);
+            var contribution = provider.ContributeEnvironment(appSlug);
 
-            foreach (var (key, value) in contributions)
+            warnings.AddRange(contribution.Warnings);
+
+            foreach (var (key, value) in contribution.Variables)
             {
                 if (operatorOverrideKeys.Contains(key)
                     && environmentVariables.TryGetValue(key, out var existing)
                     && !string.Equals(existing, value, StringComparison.Ordinal))
                 {
-                    logger.LogWarning
+                    warnings.Add
                     (
-                        "Environment variable '{Key}' provided by {ProviderName} shadows the capability override value. Provider value used.",
-                        key,
-                        provider.GetType().Name
+                        $"Environment variable '{key}' provided by {provider.GetType().Name} shadows the capability override value. Provider value used."
                     );
                 }
 

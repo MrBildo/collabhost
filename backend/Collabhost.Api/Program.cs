@@ -263,7 +263,18 @@ builder.Services.AddProxy(builder.Configuration, effectiveDataDir);
 builder.Services.AddPortal(builder.Configuration);
 builder.Services.AddProbes();
 builder.Services.AddHealthCheckExecutor();
-builder.Services.AddStaticSite();
+builder.Services.AddStaticSite
+(
+    new CollabhostFolders
+    (
+        effectiveDataDir,
+        builder.Environment.ContentRootPath,
+        AppContext.BaseDirectory,
+        configPath,
+        crashLogDir,
+        effectiveUserTypesDir
+    )
+);
 
 // MCP
 builder.Services.AddMcp();

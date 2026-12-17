@@ -1570,10 +1570,47 @@ Two practical notes:
   `~/apps/<slug>/` does not, because home directories on Linux default to
   mode 0700.
 
-**Keep static sites away from Collabhost's own folders.** A static site serves
-every file in its folder to anyone who can open the site. Don't register one at
-a folder below, or at any folder that contains one (your home folder on a
-user-scope install, for example). Collabhost does not check for this.
+**Static sites can't use Collabhost's own folders.** A static site serves every
+file in its folder to anyone who can open the site, so Collabhost refuses a
+site folder (for a static site, or for any app type whose route serves files,
+custom types included) that:
+
+- **is, contains, or sits inside one of Collabhost's own folders**: its data,
+  settings and install folders, its crash-log and app-types folders, the
+  proxy's storage and configuration folders, and `~/.config/collabhost` on
+  Linux and macOS. Links are followed first, so a link to one of these folders
+  counts as the folder. The table below has the defaults for each install.
+- **isn't a full path**, such as `public`, `.` or `..\site`. The proxy would
+  read it relative to its own working folder.
+- **has `{` or `}` in it.** The proxy reads braces in a folder as placeholders,
+  which can let a visitor choose the folder it serves.
+- **is a network path** (Windows): `\\server\share\site` in any spelling,
+  forward slashes included, or a mapped drive or a link that opens a share.
+  Collabhost can't tell a share on another machine from a share of its own
+  disk, and a share of its own disk would serve its folders. Copy the site to
+  a local folder. On Linux and macOS a network mount is a local folder to
+  Collabhost and is checked like one.
+- **depends on the process that opens it**: `/proc` and `/dev/fd` on Linux
+  and macOS, anything inside them, and any path that leads through them,
+  such as `/proc/self/cwd/site`, a link to `/proc/self`, or `/dev/stdin`.
+  Collabhost checks the folder in its own process and the proxy opens it in
+  another, so through `/proc/self` the proxy would serve its own view of the
+  whole disk, or its own working folder in place of the one Collabhost
+  checked.
+
+Registration (the dashboard, `POST /api/v1/apps`, MCP `register_app`) refuses
+such a folder and says why. A site registered before this check, by an earlier
+version, isn't served: its address answers 503, the log names the site and the
+reason when Collabhost starts, and Start refuses with the same reason. Nothing
+is written to disk or to the database, so an earlier version would serve it
+again.
+
+To move a site to a folder of its own (a local folder with a full path, no
+braces, outside the folders below), copy its files there, delete the app,
+register it again with the new folder, and start it. A site's folder can't be
+changed in its settings, so deleting the app loses the settings you changed on
+it (SPA fallback, response headers, runtime-config values, security headers):
+note them first. There is no setting that turns the check off.
 
 | Install shape | Settings and data | Proxy storage (certificate authority keys) |
 |---|---|---|
@@ -1588,9 +1625,9 @@ The settings can hold the admin key. The database in the data folder stores
 every user key, and the environment variables you set on hosted apps, in plain
 text. The proxy's storage holds the private keys of the local certificate
 authority, or, when you use Let's Encrypt, of your site certificates and the
-proxy's Let's Encrypt account. If you have a site like this, stop it and move
-its files to a folder of their own. If anyone you don't trust could open it,
-treat every file in those folders as read, and replace each secret they held:
+proxy's Let's Encrypt account. If an earlier version served a site like this
+to anyone you don't trust, treat every file in those folders as read, and
+replace each secret they held:
 
 - **Every user key** (§2.1), if the site reached the settings or the data
   folder.
@@ -1606,6 +1643,33 @@ treat every file in those folders as read, and replace each secret they held:
   proxy's storage.
 - **The Let's Encrypt keys** (§9.11.5), if you set `Proxy:DnsProvider`, now or
   before, and the site reached the proxy's storage.
+
+**What the check can't see.** Collabhost checks a site's folder when you
+register it, when Collabhost starts, each time it sends the proxy its routes,
+and when you start the site. It can't see:
+
+- **Links inside a site's folder.** The proxy follows them, so a link inside a
+  site that points at the data folder serves the data folder. Keep links out
+  of site folders.
+- **A site folder replaced by a link** after the last check. The next check
+  catches it, but nothing makes a check happen at that moment.
+- **Who can write to a site's folder.** On a system install the proxy runs as
+  the service account, so anyone who can write into a site's folder can make
+  the site serve what the service account can read, such as
+  `/var/lib/collabhost` or `%ProgramData%\Collabhost`. Make a site's folder
+  writable only by accounts you'd trust with Collabhost's data.
+- **Bind mounts** (Linux). A bind mount of one of Collabhost's folders at a
+  site's folder isn't a link, so it isn't followed. Setting one up needs root.
+- **Old copies.** Collabhost protects the folders it uses now. After you move
+  or copy the proxy's storage or the data folder (§8.3), delete the old copy,
+  or, if a site ever served it, treat the keys in it as exposed.
+
+A site whose folder can't be read when Collabhost checks it isn't served
+until you start it again, even after the folder comes back: a removable drive
+that isn't connected yet, or, on Linux and macOS, a network mount that isn't
+up yet when Collabhost starts. The check waits for the filesystem to answer,
+so a folder on a network mount that doesn't answer also delays every route
+update while it waits.
 
 The recommendation, when there is no other constraint, is `/srv/<slug>/` for
 the system-scope artifact tree and `~/apps/<slug>/` for user-scope — and the
@@ -1930,6 +1994,20 @@ For a foreground launch (no service wrapper), `Ctrl-C` on the running process
 is sufficient — Collabhost's shutdown path drains its supervised children
 before exiting.
 
+**Changes in v1.11.0 to check when you upgrade.** Coming from a release before
+v1.10.1, read the lists below too.
+
+- **Some existing static sites stop being served.** v1.11.0 refuses a static
+  site whose folder is, contains or sits inside one of Collabhost's own
+  folders, is a relative path, has `{` or `}` in it, is on a Windows network
+  share, or (on Linux and macOS) leads through `/proc` or `/dev/fd`. Such a
+  site answers `503` after the upgrade. §5.6 lists the folders for each install
+  and says how to move a site; the v1.11.0 entry in `CHANGELOG.md` lists every
+  group it affects.
+- **The proxy app drops some arguments.** If you added `--resume`, `--envfile`,
+  a bare `--`, or a flag left without its value to the proxy app's arguments,
+  Collabhost removes it when it starts the proxy and logs a warning.
+
 **Changes in v1.10.1 to check when you upgrade.** Coming from a release before
 v1.10.0, read the v1.10.0 list below too.
 
@@ -2251,6 +2329,11 @@ The migration shape:
    instead. Skip this step and your operator-trusted CA changes on the new
    host — every device on the LAN that imported the old root (see §9.11)
    has to re-import a freshly generated one.
+
+   Once the new host is running, delete the old copy of the storage and of
+   the data directory, or, if a static site on the old host ever served
+   them, treat the keys in them as exposed. The same goes for a storage
+   directory you move on one host by changing `Proxy:StoragePath`.
 
 5. **Verify the hash on the new host.**
 

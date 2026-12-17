@@ -1198,6 +1198,19 @@ jobs:
           }
           Write-Host 'Admin-key bootstrap line emitted.'
 
+      # The static-site folder rule on the real proxy and filesystem. A tripwire on
+      # where Collabhost believes the proxy keeps its keys (the proxy's root key must
+      # appear there), a site served from its own folder, the same site once its
+      # folder is replaced by a link to the data folder (503 after the next sync),
+      # and the registration refusals. On macOS the site sits in the temp folder,
+      # whose path goes through /var, a link to /private/var.
+      - name: Static-site folder guard smoke
+        shell: pwsh
+        run: |
+          ./tools/smoke-static-site-guard.ps1 `
+            -InstallDir (Join-Path $HOME '.collabhost' 'bin') `
+            -SafeRoot (Join-Path ([IO.Path]::GetTempPath()) 'collabhost-guard-smoke')
+
   # Installs THIS PR's win-x64 archive with THIS PR's Windows installers, in each
   # of the three shapes an operator can pick, and checks that the proxy runs and
   # issues a certificate. The archive is served from a mirror on the runner
@@ -1314,6 +1327,22 @@ jobs:
             }
             if (-not $ok) { throw 'Status endpoint never came up.' }
             & (Join-Path $env:GITHUB_WORKSPACE 'tools\assert-windows-proxy.ps1') -HttpsPort 8443 -StorageDir $storage -DataDir $data -ShowLog
+            # A static site may not use Collabhost's own folders, as this install shape
+            # resolves them: registration refuses the install folder and the proxy's storage.
+            $key = @([IO.File]::ReadAllLines((Join-Path $data 'initial-admin-key.txt')) | Where-Object { $_ -ne '' })[0].Trim()
+            $folders = if ($env:SHAPE -eq 'system-service') {
+              @('C:\ProgramData\Collabhost', (Join-Path $env:ProgramFiles 'Collabhost'), $storage)
+            } else {
+              @($userBin, $storage)
+            }
+            $n = 0
+            foreach ($folder in $folders) {
+              $n++
+              $body = @{ name = "guard-refused-$n"; displayName = "guard-refused-$n"; appTypeSlug = 'static-site'; values = @{ artifact = @{ location = $folder } } } | ConvertTo-Json -Depth 5
+              $response = Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'http://localhost:58400/api/v1/apps' -Headers @{ 'X-User-Key' = $key } -ContentType 'application/json' -Body $body -SkipHttpErrorCheck
+              if ($response.StatusCode -ne 400) { throw "A static site at $folder was not refused ($($response.StatusCode)): $($response.Content)" }
+              Write-Host "Refused as expected: a static site at $folder."
+            }
             switch ($env:SHAPE) {
               'user-service'   { & (Join-Path $env:GITHUB_WORKSPACE 'tools\assert-windows-install-acl.ps1') -Scope User -Path $userBin -Account 'NT SERVICE\CollabhostUser' -Expect Restricted }
               'system-service' { & (Join-Path $env:GITHUB_WORKSPACE 'tools\assert-windows-install-acl.ps1') -Scope System -Path 'C:\ProgramData\Collabhost' -Account 'NT SERVICE\Collabhost' -Expect Restricted }
