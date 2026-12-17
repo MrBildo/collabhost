@@ -95,6 +95,20 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
             data.Add("/proc/thread-self", Expect.ProcessFolder);
             data.Add("/proc/self/cwd/..", Expect.ProcessFolder);
             data.Add("/dev/fd", Expect.ProcessFolder);
+
+            // Folders that resolve out of /proc again, here to Collabhost's own working folder or
+            // root and in the proxy to the proxy's: what decides is the way, not the end point.
+            // The two links registered before the rule looked at the way. Here /proc/self/cwd
+            // lands in the test binaries' folder, which is Collabhost's, and /dev/stdin may not
+            // resolve at all (a pipe), so for those only the reason tells the rule from its absence.
+            data.Add("/proc/self/cwd/<folder>", Expect.ProcessFolder);
+            data.Add("a link to /proc/self, then root/<a site folder>", Expect.ProcessFolder);
+            data.Add("a link to a link to /proc/self, then root/<a site folder>", Expect.ProcessFolder);
+
+            if (new FileInfo("/dev/stdin").LinkTarget?.StartsWith("/proc/", StringComparison.Ordinal) ?? false)
+            {
+                data.Add("/dev/stdin", Expect.ProcessFolder);
+            }
         }
 
         return data;
@@ -312,7 +326,12 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
                 "UNC to an address that doesn't answer" => @"\\192.0.2.1\share\site",
                 "device path" => @"\\?\" + data,
                 "NT device path" => @"\??\" + data,
-                "/proc/self" or "/proc" or "/proc/thread-self" or "/proc/self/cwd/.." or "/dev/fd" => name,
+                "/proc/self" or "/proc" or "/proc/thread-self" or "/proc/self/cwd/.." or "/dev/fd" or "/dev/stdin" => name,
+                "/proc/self/cwd/<folder>" => $"/proc/self/cwd/site-{Guid.NewGuid().ToString("N")[..6]}",
+                "a link to /proc/self, then root/<a site folder>" =>
+                    LinkTo("/proc/self") + "/root" + _scratch.NewSite($"own-{Guid.NewGuid().ToString("N")[..6]}"),
+                "a link to a link to /proc/self, then root/<a site folder>" =>
+                    LinkTo(LinkTo("/proc/self")) + "/root" + _scratch.NewSite($"own-{Guid.NewGuid().ToString("N")[..6]}"),
                 _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such case")
             };
         }
@@ -365,6 +384,16 @@ public sealed class ServeRootRegistrationTests(ServeRootRegistrationTests.Host h
         // A local folder through its drive's administrative share, e.g. \\localhost\C$\x for C:\x.
         private static string AdminShare(string prefix, string localPath) =>
             $"{prefix}{localPath[0]}${localPath[2..]}";
+
+        // A symbolic link in the sites folder (Linux and macOS: no privilege needed) to target.
+        private string LinkTo(string target)
+        {
+            var link = Path.Combine(_scratch.SitesDirectory, $"link-{Guid.NewGuid().ToString("N")[..6]}");
+
+            Directory.CreateSymbolicLink(link, target);
+
+            return link;
+        }
 
         private static string CreateFolder(string path)
         {

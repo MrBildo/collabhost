@@ -364,6 +364,19 @@ public sealed class ServeRootCheck
 
         try
         {
+            // Before the end point is resolved: through a process folder the end point may not
+            // resolve here at all (/dev/stdin on a pipe), and the way is the answer either way.
+            if (ProcessFolderOnTheWay(fullPath) is { } onTheWay)
+            {
+                return ServeRootVerdict.Refused
+                (
+                    ServeRootRefusalReason.ProcessFolder,
+                    $"artifact.location: '{location}' leads through '{onTheWay.Path}', whose contents depend on which "
+                    + "process opens it, so the proxy would serve something other than the folder Collabhost checked. "
+                    + "Give the site a folder of its own."
+                );
+            }
+
             canonical = PathCanonicalizer.Canonicalize(fullPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
@@ -417,6 +430,101 @@ public sealed class ServeRootCheck
         }
 
         return ServeRootVerdict.Accepted(new ServeRoot(location));
+    }
+
+    // The first process folder the resolution of fullPath steps into, following each link one
+    // hop at a time, or null. The end point can lie outside every process folder while the way
+    // to it doesn't: /proc/self/cwd/x, a link to /proc/self, and /dev/stdin (a link into
+    // /proc/self/fd) resolve to Collabhost's own working folder or files here and to the proxy's
+    // in the proxy. This walk only adds refusals: every other comparison is made on the operating
+    // system's own resolution of the folder, so a gap in the walk leaves a folder to those
+    // comparisons and never lets one past them.
+    private ProcessFolder? ProcessFolderOnTheWay(string fullPath)
+    {
+        // Linux's limit on links followed in one resolution; past it the resolution below fails too.
+        const int maximumLinks = 40;
+
+        if (_processFolders.Count == 0)
+        {
+            return null;
+        }
+
+        var pending = new Stack<string>();
+        var current = "/";
+        var links = 0;
+
+        Push(pending, fullPath);
+
+        while (pending.TryPop(out var component))
+        {
+            if (component is ".")
+            {
+                continue;
+            }
+
+            if (component is "..")
+            {
+                // Inside a link's target, ".." leaves the folder the walk has resolved to so far.
+                current = Path.GetDirectoryName(current) ?? "/";
+
+                continue;
+            }
+
+            var next = Path.Join(current, component);
+            var segments = PathComparison.Segments(next);
+
+            foreach (var folder in _processFolders)
+            {
+                if (PathComparison.Relate(segments, folder.Segments) is PathRelation.Is or PathRelation.SitsInside)
+                {
+                    return folder;
+                }
+            }
+
+            string? target;
+
+            try
+            {
+                target = new FileInfo(next).LinkTarget;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Not there yet: the rest is read as written, as the canonicalizer reads it.
+                target = null;
+            }
+
+            if (target is null)
+            {
+                current = next;
+
+                continue;
+            }
+
+            if (++links > maximumLinks)
+            {
+                return null;
+            }
+
+            if (Path.IsPathRooted(target))
+            {
+                current = "/";
+            }
+
+            Push(pending, target);
+        }
+
+        return null;
+
+        // Pushed last component first, so the first comes off the stack first.
+        static void Push(Stack<string> pending, string path)
+        {
+            var components = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            for (var index = components.Length - 1; index >= 0; index--)
+            {
+                pending.Push(components[index]);
+            }
+        }
     }
 
     private static string Verb(PathRelation relation) => relation switch
