@@ -2,6 +2,12 @@
 
 All notable changes to Collabhost are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **A Linux system install no longer logs five warnings from the static-site folder check each time it starts.** The system service can't look inside `/home` (its unit hides it), and the service user's home folder points there, so the proxy's default data and configuration folders and `~/.config/collabhost` can't be looked at. v1.11.0 logged each of those as a warning. Collabhost now logs them as information instead, saying the folder is out of reach: the proxy runs as the same account, so it can't keep or serve files there either. Nothing about which folders a static site may use has changed: a site that contains one of those folders, or sits inside one, is still refused. On Windows, and on Linux and macOS when a folder can't be checked for any other reason, the warning stays.
+
 ## v1.11.0 — 2026-12-16
 
 A security fix. **It is a breaking change for some existing static sites**: read the upgrade note before you update.

@@ -388,6 +388,105 @@ public sealed class ServeRootEnforcementTests
         text.ShouldContain("opens the network path");
     }
 
+    // A protected folder this account isn't allowed to reach, as a Linux system install makes the
+    // proxy's default folders: its unit hides /home, where the service user's never-created home
+    // points. That is an Information line, not a warning (a fresh boot's journal must stay free of
+    // warnings), and nothing about the verdicts changes: a site containing the folder and a site
+    // inside it are both still refused. A folder whose links fail for any other reason (here a link
+    // loop) still warns.
+    [Fact]
+    public async Task ProtectedFolderOutOfReach_InformationNotWarning_SitesStillRefused_OtherFailuresStillWarn()
+    {
+        // An if with a return, not SkipWhen, so the platform analyzer sees the Unix-only calls below
+        // are guarded (it doesn't read Skip as leaving the method).
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows bypasses traverse checks, so a denial there stays a warning");
+
+            return;
+        }
+
+        await using var host = await StaticSiteGuardHost.StartAsync
+        (
+            new GuardHostOptions
+            {
+                Settings = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["Logging:LogLevel:Collabhost.Api.StaticSite.ServeRootGuard"] = "Information"
+                }
+            }
+        );
+
+        var outer = host.Scratch.NewSite("outer");
+        var locked = Path.Combine(outer, "locked");
+        var dataHome = Path.Combine(locked, "home", "data");
+        var dataFolder = Path.Combine(dataHome, "caddy");
+
+        Directory.CreateDirectory(dataHome);
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+
+        try
+        {
+            Assert.SkipWhen(CanLookInside(locked), "this account can look inside a folder it has no permission on (root)");
+
+            await host.SetProxyDataHomeAsync(dataHome);
+            await host.SeedSiteRowAsync("contains-it", outer);
+            await host.SeedSiteRowAsync("inside-it", Path.Combine(dataFolder, "site"));
+
+            var beside = host.Scratch.NewSite("beside");
+
+            await RegisterAndStartAsync(host, "beside", beside);
+
+            var config = await host.SyncAsync();
+
+            LoadedRoute.AllRoots(config).ShouldContain(beside);
+            LoadedRoute.IsServiceUnavailable(config, "contains-it").ShouldBeTrue();
+            LoadedRoute.IsServiceUnavailable(config, "inside-it").ShouldBeTrue();
+            host.Warnings.Count("Static site 'contains-it' is not being served (Overlap)").ShouldBe(1);
+            host.Warnings.Count("Static site 'inside-it' is not being served (CouldNotVerify)").ShouldBe(1);
+
+            host.Warnings.Count("Couldn't resolve the links").ShouldBe(0, string.Join('\n', host.Warnings.All));
+            host.Warnings.CountInformation
+            (
+                $"the proxy's data folder (as its settings would launch it) at {dataFolder} is out of reach of Collabhost's account"
+            ).ShouldBe(1);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var loop = Path.Combine(host.Scratch.Root, "loop");
+
+        File.CreateSymbolicLink(loop, loop);
+
+        await host.SetProxyDataHomeAsync(loop);
+        await host.SyncAsync();
+
+        host.Warnings.Count
+        (
+            $"Couldn't resolve the links in the proxy's data folder (as its settings would launch it) at {Path.Combine(loop, "caddy")}"
+        ).ShouldBe(1, string.Join('\n', host.Warnings.All));
+
+        static bool CanLookInside(string folder)
+        {
+            try
+            {
+                File.GetAttributes(Path.Combine(folder, "anything"));
+
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+    }
+
     // Quoted and partly quoted forms of the same flags: the runners remove the quotes, so the strip
     // has to see the arguments as the proxy will receive them. What reaches the runner is the kept
     // list, written so that both parsers read it the same way, with the injected --config last.

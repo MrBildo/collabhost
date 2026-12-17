@@ -92,7 +92,7 @@ public sealed class ServeRootGuard
         protectedFolders.AddRange(await ResolveProxyFoldersAsync(ct));
 
         var canonical = new List<CanonicalFolder>(protectedFolders.Count);
-        var unresolved = new List<string>();
+        var unresolved = new List<UnresolvedFolder>();
 
         foreach (var folder in protectedFolders)
         {
@@ -106,9 +106,11 @@ public sealed class ServeRootGuard
             {
                 // Not fail-closed: refusing every site over one unreadable ancestor of one
                 // protected folder would take every site dark. Its deepest ancestor that does
-                // resolve, with the rest appended, still catches a link above the failure.
+                // resolve, with the rest appended as written, still catches a link above the
+                // failure. Sites are compared against that whole path, never against the
+                // ancestor alone.
                 path = PathCanonicalizer.CanonicalizeThroughAncestor(folder.Path);
-                unresolved.Add($"{folder.Label} at '{folder.Path}' ({ex.Message})");
+                unresolved.Add(new UnresolvedFolder(folder, path, ex.Message, IsOutOfReach(ex)));
             }
 
             canonical.Add(new CanonicalFolder(folder, PathComparison.Segments(path)));
@@ -230,7 +232,24 @@ public sealed class ServeRootGuard
         return result;
     }
 
-    private void LogWhenChanged(List<ProtectedFolder> protectedFolders, List<string> unresolved)
+    // Linux and macOS refuse a path lookup (EACCES, which .NET raises as UnauthorizedAccessException)
+    // only when a folder on the way can't be searched by the calling account; looking at the final
+    // folder itself needs no permission. Every other lookup of that path, the proxy's opening or
+    // creating it included, walks the same folders with the same account and mount table (the
+    // supervisor starts the proxy with no other user and in no other namespace), so it is refused
+    // the same way: the proxy can neither keep keys there nor serve them. The proxy could get
+    // further only through something attached to its own binary: a setuid bit or a file capability
+    // (the shipped system unit sets NoNewPrivileges, under which the kernel ignores both), or a
+    // security-module profile of its own (SELinux, AppArmor). A hardened install creates this case
+    // on purpose: systemd's ProtectHome hides /home, where the service user's never-created home
+    // folder points, so the proxy's default folders and the secrets folder convention all land
+    // there. Windows lets a process open what is below a folder it can't open (traverse checking is
+    // bypassed for every account by default), so there a denial says nothing about what the proxy
+    // can reach, and stays a warning.
+    private static bool IsOutOfReach(Exception ex) =>
+        !OperatingSystem.IsWindows() && ex is UnauthorizedAccessException;
+
+    private void LogWhenChanged(List<ProtectedFolder> protectedFolders, List<UnresolvedFolder> unresolved)
     {
         var folderText = string.Join('\n', protectedFolders.Select(folder => $"{folder.Label} at {folder.Path}"));
         var unresolvedText = string.Join('\n', unresolved);
@@ -259,10 +278,29 @@ public sealed class ServeRootGuard
         {
             foreach (var entry in unresolved)
             {
+                if (entry.OutOfReach)
+                {
+                    _logger.LogInformation
+                    (
+                        "{Label} at {Path} is out of reach of Collabhost's account ({Reason}). The proxy runs as the same "
+                        + "account, so it can't keep or serve files there either; static-site folders are still compared against {Compared}",
+                        entry.Folder.Label,
+                        entry.Folder.Path,
+                        entry.Reason,
+                        entry.ComparedPath
+                    );
+
+                    continue;
+                }
+
                 _logger.LogWarning
                 (
-                    "Couldn't resolve the links in {Folder}; static-site folders are compared against its nearest resolvable parent instead",
-                    entry
+                    "Couldn't resolve the links in {Label} at {Path} ({Reason}); static-site folders are compared against "
+                    + "{Compared}, its nearest resolvable parent with the rest of its path as written",
+                    entry.Folder.Label,
+                    entry.Folder.Path,
+                    entry.Reason,
+                    entry.ComparedPath
                 );
             }
         }
@@ -679,6 +717,10 @@ public sealed class ServeRoot
 public sealed record ProtectedFolder(string Label, string Path);
 
 internal sealed record CanonicalFolder(ProtectedFolder Folder, string[] Segments);
+
+// A protected folder whose links couldn't all be resolved, and the path sites are compared against
+// in its place. OutOfReach: the failure was this account being refused on the way to it.
+internal sealed record UnresolvedFolder(ProtectedFolder Folder, string ComparedPath, string Reason, bool OutOfReach);
 
 // The folders Collabhost itself uses, as this process resolved them at startup.
 public sealed record CollabhostFolders

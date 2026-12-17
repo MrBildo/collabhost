@@ -1529,9 +1529,11 @@ jobs:
           # (Error), crit: (Critical) -- plus the systemd "Unknown key name"
           # diagnostic that #241 emitted. The grep is line-anchored to ": " so
           # it doesn't match the timestamp's seconds field or random log content
-          # that happens to contain "warn".
+          # that happens to contain "warn". The console logger writes the level
+          # and category on one line and the message on the next, so -A1 keeps
+          # the message: without it a failure shows only which logger warned.
           OFFENDERS="$(echo "${JOURNAL}" \
-            | grep -iE '(^|\s)(warn|fail|crit):\s|unknown key' || true)"
+            | grep -iE -A1 '(^|\s)(warn|fail|crit):\s|unknown key' || true)"
           if [[ -n "${OFFENDERS}" ]]; then
             echo "Journal contains warnings/errors on a fresh boot:" >&2
             echo "${OFFENDERS}" >&2
