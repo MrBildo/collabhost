@@ -423,6 +423,39 @@ public sealed class ServeRootEnforcementTests
         await AssertRunnerReceivesAsync(launched);
     }
 
+    // A flag that takes a value, left last, would take the --config Collabhost appends as its value,
+    // and the proxy would load a Caddyfile from its working folder instead. Every value-taking flag
+    // of `caddy run`, long and short, quoted, and at the end of a cluster whose boolean shorthands
+    // stay.
+    [Theory]
+    [InlineData("run --pidfile", "--pidfile", new[] { "run" })]
+    [InlineData("run --pingback", "--pingback", new[] { "run" })]
+    [InlineData("run --adapter", "--adapter", new[] { "run" })]
+    [InlineData("run --config", "--config", new[] { "run" })]
+    [InlineData("run \"--pidfile\"", "--pidfile", new[] { "run" })]
+    [InlineData("run -c", "-c", new[] { "run" })]
+    [InlineData("run -wa", "-a", new[] { "run", "-w" })]
+    [InlineData("run -rc", "-c", new[] { "run" })]
+    public async Task ProxyLaunch_ValueFlagLeftLast_Removed(string arguments, string removed, string[] expected)
+    {
+        await using var host = await StaticSiteGuardHost.StartAsync();
+
+        var launched = await RelaunchProxyAsync(host, arguments);
+
+        host.Warnings.Count($"Removed '{removed}' from the proxy's arguments").ShouldBe(1);
+
+        foreach (var grammar in new[] { CommandLineGrammar.Windows, CommandLineGrammar.Unix })
+        {
+            var received = CaddyRunArguments.Split(launched, grammar);
+
+            received.Take(expected.Length).ShouldBe(expected, false, $"{grammar} reads '{launched}' differently");
+            received.Count.ShouldBe(expected.Length + 2, $"{grammar} reads '{launched}' with extra arguments");
+            received[^2].ShouldBe("--config", $"{grammar} reads '{launched}' without the injected --config as a flag");
+        }
+
+        await AssertRunnerReceivesAsync(launched);
+    }
+
     // Kept arguments keep their meaning, and an unclosed quote in the operator's text no longer
     // swallows the --config Collabhost appends after it.
     [Theory]

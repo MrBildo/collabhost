@@ -64,7 +64,8 @@ public partial class ProxyArgumentProvider
         // --envfile loads environment variables and then recomputes Caddy's storage and
         // autosave folders from them, so the proxy could keep its keys in a folder the
         // static-site folder guard never computes. A bare -- would make the --config added
-        // below a plain word, so the proxy would start without Collabhost's configuration.
+        // below a plain word, and a value-taking flag left last (--pidfile, -c) would take it
+        // as its value; either way the proxy would start without Collabhost's configuration.
         // Unlike --config and --admin these come from the operator, so each strip is a
         // warning: ignoring a setting silently would leave the operator guessing. The kept
         // arguments come back rewritten in the form the proxy will receive them.

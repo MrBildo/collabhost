@@ -3,9 +3,11 @@ using System.Text;
 namespace Collabhost.Api.Proxy;
 
 // Removes the `caddy run` arguments that replace the configuration or the environment Collabhost
-// gives the proxy: --resume (shorthand -r), --envfile, and a bare --, after which the --config
-// Collabhost appends would be a plain word rather than a flag. Written against `caddy run`'s flag
-// set (Caddy's cmd/commands.go, v2.11.9), parsed by pflag, which accepts:
+// gives the proxy: --resume (shorthand -r), --envfile, a bare --, after which the --config
+// Collabhost appends would be a plain word rather than a flag, and a value-taking flag left last,
+// which would take that --config as its value. Written against `caddy run`'s whole flag set
+// (Caddy's cmd/commands.go, v2.11.9): --config/-c, --adapter/-a, --envfile, --pidfile and
+// --pingback take a value; --environ/-e, --resume/-r and --watch/-w don't. pflag accepts:
 //   --resume, --resume=<bool>                      a boolean long flag
 //   --envfile <path>, --envfile=<path>             a string-slice long flag with no shorthand
 //   -r, and -r inside a cluster of shorthands      e.g. -er, -rw, -rc <path>, -rc<path>
@@ -127,7 +129,37 @@ internal static class CaddyRunArguments
             kept.Add(token);
         }
 
+        // A value-taking flag or shorthand left last would take the --config Collabhost appends
+        // as its value, and the proxy would start without Collabhost's configuration.
+        if (takesValue)
+        {
+            DropDanglingValueFlag(kept, stripped);
+        }
+
         return string.Join(' ', kept.Select(Quote));
+    }
+
+    // Removes the value-taking flag at the end of kept: a long flag whole, a shorthand from the
+    // end of its cluster, keeping the boolean shorthands before it.
+    private static void DropDanglingValueFlag(List<string> kept, List<string> stripped)
+    {
+        var last = kept[^1];
+
+        kept.RemoveAt(kept.Count - 1);
+
+        if (last.StartsWith("--", StringComparison.Ordinal))
+        {
+            stripped.Add(last);
+
+            return;
+        }
+
+        stripped.Add("-" + last[^1]);
+
+        if (last.Length > 2)
+        {
+            kept.Add(last[..^1]);
+        }
     }
 
     // Returns the cluster without its -r, or null when nothing is left of it. takesValue is
