@@ -119,6 +119,7 @@ public class ProxyManager
     private CancellationTokenSource? _shutdownCancellation;
     private string? _proxyAppSlug;
     private bool _disposed;
+    private int _stopped;
 
     public ProxyState CurrentState => (ProxyState)Volatile.Read(ref _currentState);
 
@@ -229,6 +230,15 @@ public class ProxyManager
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // Runs once. A host can be stopped twice, the second time after it was disposed: under
+        // WebApplicationFactory the factory stops the host while Program's RunAsync, woken by
+        // the same stop, stops it again and then disposes it. A second pass would cancel a token
+        // source that Dispose has already released.
+        if (Interlocked.Exchange(ref _stopped, 1) == 1)
+        {
+            return;
+        }
+
         _subscription?.Dispose();
         _subscription = null;
 
