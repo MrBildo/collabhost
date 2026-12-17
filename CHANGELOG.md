@@ -2,7 +2,7 @@
 
 All notable changes to Collabhost are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v1.11.1 — 2026-12-16
 
 ### Fixed
 
