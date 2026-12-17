@@ -392,26 +392,32 @@ public sealed class CapturingCaddyClient : ICaddyClient
         Task.FromResult<JsonObject?>(null);
 }
 
+// Warnings and above, and, apart, Information lines (which reach it only for categories a test
+// turns up with a Logging:LogLevel setting: the host's default level is Warning).
 public sealed class WarningCapture : ILoggerProvider
 {
     private readonly ConcurrentQueue<string> _warnings = new();
+    private readonly ConcurrentQueue<string> _information = new();
 
     public IReadOnlyList<string> All => [.. _warnings];
 
     public int Count(string fragment) =>
         _warnings.Count(warning => warning.Contains(fragment, StringComparison.Ordinal));
 
-    public ILogger CreateLogger(string categoryName) => new Capture(_warnings);
+    public int CountInformation(string fragment) =>
+        _information.Count(line => line.Contains(fragment, StringComparison.Ordinal));
+
+    public ILogger CreateLogger(string categoryName) => new Capture(_warnings, _information);
 
     public void Dispose()
     {
     }
 
-    private sealed class Capture(ConcurrentQueue<string> warnings) : ILogger
+    private sealed class Capture(ConcurrentQueue<string> warnings, ConcurrentQueue<string> information) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
 
         public void Log<TState>
         (
@@ -425,6 +431,10 @@ public sealed class WarningCapture : ILoggerProvider
             if (logLevel >= LogLevel.Warning)
             {
                 warnings.Enqueue(formatter(state, exception));
+            }
+            else if (logLevel == LogLevel.Information)
+            {
+                information.Enqueue(formatter(state, exception));
             }
         }
     }
