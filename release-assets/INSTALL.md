@@ -1994,6 +1994,20 @@ For a foreground launch (no service wrapper), `Ctrl-C` on the running process
 is sufficient — Collabhost's shutdown path drains its supervised children
 before exiting.
 
+**Changes in v1.11.0 to check when you upgrade.** Coming from a release before
+v1.10.1, read the lists below too.
+
+- **Some existing static sites stop being served.** v1.11.0 refuses a static
+  site whose folder is, contains or sits inside one of Collabhost's own
+  folders, is a relative path, has `{` or `}` in it, is on a Windows network
+  share, or (on Linux and macOS) leads through `/proc` or `/dev/fd`. Such a
+  site answers `503` after the upgrade. §5.6 lists the folders for each install
+  and says how to move a site; the v1.11.0 entry in `CHANGELOG.md` lists every
+  group it affects.
+- **The proxy app drops some arguments.** If you added `--resume`, `--envfile`,
+  a bare `--`, or a flag left without its value to the proxy app's arguments,
+  Collabhost removes it when it starts the proxy and logs a warning.
+
 **Changes in v1.10.1 to check when you upgrade.** Coming from a release before
 v1.10.0, read the v1.10.0 list below too.
 

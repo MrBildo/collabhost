@@ -2,7 +2,7 @@
 
 All notable changes to Collabhost are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v1.11.0 — 2026-12-16
 
 A security fix. **It is a breaking change for some existing static sites**: read the upgrade note before you update.
 
