@@ -5,8 +5,9 @@
          transitive dependency without manufacturing a direct PackageReference in
          a project that does not consume the package in code. It also holds
          every transitive use of a package listed here to the listed version.
-         No entry is here only as a transitive security pin today; when one is
-         needed, add it with its advisory and the condition for removing it. -->
+         An entry that is here only as a transitive security pin sits in the
+         "Transitive security pins" group below, with its advisory and the
+         condition for removing it. -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
@@ -97,6 +98,29 @@
     <PackageVersion Update="Microsoft.Extensions.Http.Resilience" Version="10.10.0" />
     <PackageVersion Update="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
     <PackageVersion Update="OpenTelemetry.Extensions.Hosting" Version="1.17.0" />
+  </ItemGroup>
+
+  <!-- Transitive security pins. No project references these packages directly;
+       transitive pinning holds every graph that brings one in to the version
+       listed here. A package not in a project's graph is left out of it, so a
+       pin adds nothing to the graphs that don't already have the package.
+
+       YamlDotNet 18.1.2 is the first release outside
+       https://github.com/advisories/GHSA-r5w3-c3gf-w53h (stack overflow when
+       YamlStream.Load builds a document with a self-aliasing key). Only the two
+       dev-time Aspire projects bring it in: Aspire.Hosting,
+       Aspire.Hosting.AppHost and Aspire.Hosting.JavaScript 13.6.5 ask for
+       18.1.0, and KubernetesClient 19.0.2 (under Aspire.Hosting) for 16.3.0.
+       No 13.6 release after 13.6.5 exists, and Aspire 17.0.2 still asks for
+       18.1.0, so moving Aspire does not close it yet. 18.1.2 also carries
+       18.1.1, a long list of parser and emitter fixes (the emitter now quotes
+       some strings it left bare). In Aspire 13.6.5 the only YAML read is the
+       orchestrator's kubeconfig, through KubernetesClient; nothing writes any.
+       Remove this pin once every package that brings YamlDotNet in asks for
+       18.1.2 or later. Check by removing it and running dotnet list package
+       with the vulnerable and include-transitive options: it stays clean. -->
+  <ItemGroup>
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <!-- Test infrastructure (Collabhost.Api.Tests, Collabhost.AppHost.Tests).
